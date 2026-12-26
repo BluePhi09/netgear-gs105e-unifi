@@ -1,0 +1,8 @@
+# Netgear images and flash dumps are not ours to redistribute
+vendor/
+*.bin
+*.log
+build/
+toolchain/
+.cache/
+__pycache__/

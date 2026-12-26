@@ -1,0 +1,112 @@
+diff --git a/pkg/fabric/rtl8367/registers.go b/pkg/fabric/rtl8367/registers.go
+index 91c3707..4fd9bf6 100644
+--- a/pkg/fabric/rtl8367/registers.go
++++ b/pkg/fabric/rtl8367/registers.go
+@@ -1,6 +1,9 @@
+ package rtl8367
+ 
+ import (
++	"os"
++	"strconv"
++	"strings"
+ 	"sync/atomic"
+ 
+ 	"github.com/brennoo/rtl51/pkg/chip"
+@@ -19,6 +22,25 @@ const (
+ 	ChipVerRTL8367S uint16 = 0x00A0
+ )
+ 
++// pressPins pulls low the pins listed in the file named by RTL51_PRESS, while it exists: buttons for tests.
++func pressPins(v uint16) uint16 {
++	if pressFile == "" {
++		return v
++	}
++	text, err := os.ReadFile(pressFile)
++	if err != nil {
++		return v
++	}
++	for _, f := range strings.Fields(string(text)) {
++		if pin, err := strconv.Atoi(f); err == nil && pin >= 0 && pin < 16 {
++			v &^= 1 << pin
++		}
++	}
++	return v
++}
++
++var pressFile = os.Getenv("RTL51_PRESS")
++
+ func modelForChip(chipID uint16) chip.ModelSpec {
+ 	if chip.ModelRTL8367C.Matches(uint32(chipID)) {
+ 		return chip.ModelRTL8367C
+@@ -580,6 +602,8 @@ func (a *ASIC) ReadReg16(reg uint16) uint16 {
+ 		}
+ 	case RegIndrectAccessStatus, RegMIBCtrl0:
+ 		return 0
++	case RegGPIOIn0:
++		return pressPins(a.Regs[reg])
+ 	}
+ 	return a.Regs[reg]
+ }
+diff --git a/pkg/firmware/profile_tplink.go b/pkg/firmware/profile_tplink.go
+index 389f21a..f2ffed1 100644
+--- a/pkg/firmware/profile_tplink.go
++++ b/pkg/firmware/profile_tplink.go
+@@ -35,6 +35,9 @@ func (tplinkProfile) ID() ProfileID {
+ }
+ 
+ func (tplinkProfile) ValidateHeader(h RuntimeHeader) (bool, error) {
++	if h.Magic == 0x21436587 {
++		return true, nil
++	}
+ 	switch h.Magic & 0xFFFFF000 {
+ 	case tplinkMagicNonPoEPrefix:
+ 		if h.Reserved != tplinkReservedNonPoE {
+@@ -59,6 +62,9 @@ func (p tplinkProfile) Match(_ []byte, _ ContainerKind, hdr *RuntimeHeader) bool
+ }
+ 
+ func tplinkIs5Port(info ImageInfo) bool {
++	if info.Header != nil && info.Header.Magic == 0x21436587 {
++		return true
++	}
+ 	if info.Header != nil && (info.Header.Magic>>4)&0xFF == 0x05 {
+ 		return true
+ 	}
+@@ -106,7 +112,7 @@ func (tplinkProfile) PopulateInfo(data []byte, info *ImageInfo) {
+ 	}
+ 	info.OTPAlgo = OTPAlgoNone
+ 	info.SerialBaud = 38400
+-	info.IP = net.IPv4(192, 168, 0, 1)
++	info.IP = net.IPv4(192, 168, 0, 239)
+ 	if tplinkIs5Port(*info) {
+ 		info.ExpectedChipID = uint32(chip.IDRTL8367C)
+ 	} else {
+diff --git a/pkg/netbridge/netbridge.go b/pkg/netbridge/netbridge.go
+index 3385185..3158e93 100644
+--- a/pkg/netbridge/netbridge.go
++++ b/pkg/netbridge/netbridge.go
+@@ -12,6 +12,7 @@ import (
+ 	"io"
+ 	"net"
+ 	"net/netip"
++	"os"
+ 	"slices"
+ 	"strconv"
+ 	"strings"
+@@ -249,6 +250,9 @@ func (b *Bridge) onSwitchTXFrame(ethFrame []byte) {
+ 			// reply immediately with hostMAC so uIP can transmit across subnets without dropping.
+ 			// Skip when targetIP is already gVisor's host address to avoid duplicate ARP replies.
+ 			hostIP := [4]byte{ip4[0], ip4[1], ip4[2], b.hostOctet}
++			if targetIP != hostIP && os.Getenv("RTL51_ONE_HOST") != "" {
++				return // there are real hosts on other ports
++			}
+ 			if arpOp == 1 && ip4 != [4]byte{0, 0, 0, 0} && targetIP != ip4 && targetIP != hostIP {
+ 				reply := make([]byte, 42)
+ 				copy(reply[0:6], senderMAC)
+@@ -1183,6 +1187,7 @@ var keptHeaders = map[string]string{
+ 	"authorization":  "Authorization",
+ 	"referer":        "Referer",
+ 	"cookie":         "Cookie",
++	"x-gs105e":       "X-GS105E",
+ 	"content-type":   "Content-Type",
+ 	"content-length": "Content-Length",
+ }

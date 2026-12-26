@@ -1,0 +1,46 @@
+# The GS105Ev2's firmware image
+
+Read from Netgear's 1.6.0.15 and 1.6.0.25 and from a public flash dump of another GS105Ev2 with bootloader 1.4.0.5
+([libc0607/Realtek_switch_hacking](https://github.com/libc0607/Realtek_switch_hacking)). **Nothing here was tried on a real switch.**
+
+## Update image
+
+| Offset | Length | What | Goes to flash |
+|---|---|---|---|
+| `0x0000` | 20 | header | |
+| `0x0014` | `0x2ffe` | common code, addresses `0x1000` to `0x3ffd` | `0x01002` |
+| `0x3012` | `0x1000` | bank 3, addresses `0x4000` to `0x4fff` | `0x1c000` |
+| `0x4012` | rest | the header again, then the rest of bank 3 and the banks after it | `0x1d000` |
+
+The header is five 32-bit numbers, high byte first:
+
+| | |
+|---|---|
+| magic | `0x21436587` |
+| length | of the file, without its first 20 bytes |
+| header checksum | sum of the other 16 header bytes |
+| payload checksum | sum of all bytes after the header; the 20 bytes of the repeated header count as `0xff` each |
+| reserved | `0x332255ff` |
+
+There is no signature. `tools/image.py check` verifies both checksums.
+
+## Flash, 1 MB
+
+| Address | What |
+|---|---|
+| `0x00000` | `00 40`, the 16 KB that the chip loads into its code memory; address *n* is at *n* + 2 |
+| `0x00002` to `0x01001` | bootloader, common part |
+| `0x01002` to `0x03fff` | firmware, common part. **It begins two bytes into a sector that also holds the bootloader's last two bytes** |
+| `0x04000` to `0x1bfff` | bootloader, banks 1 and 2 |
+| `0x1c000` | firmware, from bank 3 on |
+| `0xfc000` | MAC address |
+
+Code address `0x4000` to `0xffff` shows bank *b* (register `0x96`) from flash `0x4000 + (b - 1) * 0xc000`.
+
+## What the bootloader does
+
+Seen in the emulator with a changed text in Netgear's firmware:
+
+- Checksums right: it starts the firmware at `0x1000`.
+- Checksums wrong: it says `PayLoad Chksum Error` and serves a page for uploading firmware at 192.168.0.239.
+- ESC on the serial line (38400 8N1) while it counts down is meant to lead to the same page. Not tried.

@@ -1,0 +1,38 @@
+// The chip: registers, serial line, time, flash. This module is in common code, which runs from RAM inside the chip, so
+// it keeps running while the flash is written.
+#ifndef HW_H
+#define HW_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define PORTS 5
+#define TICKS_PER_SECOND 79    // timer 0 at 62.5 MHz / 12 overflows every 12.58 ms
+
+uint16_t reg_read(uint16_t reg);
+void reg_write(uint16_t reg, uint16_t value);
+void reg_set(uint16_t reg, uint16_t bits);
+void reg_clear(uint16_t reg, uint16_t bits);
+
+void put_char(char c);
+void put_text(const char *s);
+void put_hex(uint8_t v);
+
+extern __xdata uint16_t ticks;       // wraps after 13 minutes
+extern __xdata uint32_t uptime;      // seconds
+void time_start(void);
+void time_poll(void);                // call at least every 12 ms, or time runs slow
+
+#define FLASH_HEADER 0x1D000UL       // this firmware's header; the bootloader checks it
+#define FLASH_SECTOR 0x1000
+#define FLASH_SETTINGS 0xF8000UL     // two sectors
+#define FLASH_BOOTLOG 0xFA000UL
+#define FLASH_MAC 0xFC000UL
+void flash_read(uint32_t from, __xdata uint8_t *to, uint16_t len);
+bool flash_program_byte(uint32_t at, uint8_t value);   // can only turn ones into zeros
+bool flash_erase_sector(uint32_t at);                  // 4 KB
+
+void restart(void);
+void restart_to_bootloader(void);    // spoils this firmware's header, so the bootloader stays and offers an upload page
+
+#endif

@@ -1,0 +1,26 @@
+// What outlives a restart. Two flash sectors take turns, so losing power while writing leaves the older copy.
+#ifndef SETTINGS_H
+#define SETTINGS_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef struct {
+    uint8_t magic[4];
+    uint32_t number;               // the higher one of the two copies counts
+    uint8_t controller[4];         // zeros: the DHCP server's word for it, else the gateway
+    bool adopted;
+    uint8_t key[16];
+    uint8_t cfgversion[17];        // text
+    uint8_t server_time[16];       // text: the controller's clock in the last message that was obeyed
+    uint8_t sum;                   // last: makes all bytes add up to 0x5A
+} settings_t;
+
+extern __xdata settings_t settings;
+void settings_load(void);
+bool settings_save(void);
+void settings_forget_adoption(void);
+void settings_defaults(void);
+void button_poll(void);            // held for 5 seconds: defaults, and a restart
+
+#endif

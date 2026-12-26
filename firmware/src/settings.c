@@ -1,0 +1,93 @@
+#include <string.h>
+#include "hw.h"
+#include "settings.h"
+
+__xdata settings_t settings;
+static __xdata settings_t other;
+static __xdata bool second;            // the current copy is in the second sector
+
+static const __code uint8_t magic[4] = {'G', '5', 'U', '1'};
+static const __code char default_cfgversion[] = "0123456789abcdef";       // what an unadopted UniFi device says
+
+static uint8_t sum_of(const __xdata settings_t *s)
+{
+    const __xdata uint8_t *p = (const __xdata uint8_t *)s;
+    uint8_t sum = 0, n = sizeof *s;
+    while (n--) sum += *p++;
+    return sum;
+}
+
+static bool load(uint32_t at, __xdata settings_t *to)
+{
+    flash_read(at, (__xdata uint8_t *)to, sizeof *to);
+    return !memcmp(to->magic, magic, 4) && sum_of(to) == 0x5A;
+}
+
+void settings_load(void)
+{
+    bool a = load(FLASH_SETTINGS, &settings), b = load(FLASH_SETTINGS + FLASH_SECTOR, &other);
+    second = b && (!a || other.number > settings.number);
+    if (second) memcpy(&settings, &other, sizeof settings);
+    if (!a && !b) {
+        memset(&settings, 0, sizeof settings);
+        settings_forget_adoption();
+    }
+}
+
+bool settings_save(void)
+{
+    uint32_t at = second ? FLASH_SETTINGS : FLASH_SETTINGS + FLASH_SECTOR;
+    uint8_t i;
+    memcpy(settings.magic, magic, 4);
+    settings.number++;
+    settings.sum = 0;
+    settings.sum = 0x5A - sum_of(&settings);
+    if (flash_erase_sector(at))
+        for (i = 0; i < sizeof settings; i++)
+            if (!flash_program_byte(at + i, ((__xdata uint8_t *)&settings)[i])) break;
+    if (!load(at, &other) || memcmp(&other, &settings, sizeof settings)) {
+        put_text("settings: could not be written\n");
+        return false;
+    }
+    second = !second;
+    return true;
+}
+
+void settings_forget_adoption(void)
+{
+    settings.adopted = false;
+    memset(settings.key, 0, 16);
+    memset(settings.server_time, 0, sizeof settings.server_time);
+    memcpy(settings.cfgversion, default_cfgversion, 17);
+}
+
+void settings_defaults(void)
+{
+    memset(settings.controller, 0, 4);
+    settings_forget_adoption();
+    settings_save();
+    // The other copy still holds the key
+    flash_erase_sector(second ? FLASH_SETTINGS : FLASH_SETTINGS + FLASH_SECTOR);
+}
+
+// The reset button pulls pin 1 low, as Netgear's firmware reads it. It counts only after it was seen released, so one
+// that is stuck does not reset the switch at every start.
+void button_poll(void)
+{
+    static __xdata bool released, held;
+    static __xdata uint32_t since;
+    if (reg_read(0x1D19) & 2) {
+        released = true;
+        held = false;
+        return;
+    }
+    if (!released) return;
+    if (!held) {
+        held = true;
+        since = uptime;
+    } else if (uptime - since > 5) {
+        put_text("reset button: back to the defaults\n");
+        settings_defaults();
+        restart();
+    }
+}

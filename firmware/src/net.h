@@ -1,0 +1,48 @@
+// A small IPv4 stack: ARP, ping, DHCP client, and TCP with one connection and one segment under way at a time.
+#ifndef NET_H
+#define NET_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+extern __xdata uint8_t my_mac[6];
+extern __xdata uint8_t my_ip[4];         // all zero while there is none
+extern __xdata uint8_t my_netmask[4];
+extern __xdata uint8_t my_gateway[4];
+extern __xdata bool from_dhcp;
+extern __xdata uint8_t dhcp_controller[4];     // the UniFi controller the DHCP server names (option 43), or zeros
+extern __xdata uint8_t entropy[8];             // stirred by when packets come and what is in them
+
+void net_start(void);
+void net_poll(void);
+
+// The server on port 80. It calls these:
+void http_open(void);
+void http_data(const __xdata uint8_t *data, uint16_t len);
+
+// and is answered with this: sends `len` bytes, which must stay where they are until tcp_idle(), then closes
+void tcp_answer(const __xdata uint8_t *data, uint16_t len);
+bool tcp_idle(void);
+
+// For client.c
+#ifndef MSS
+#define MSS 1460
+#endif
+#define IP 14
+#define IP_SRC (IP + 12)
+#define L4 (IP + 20)            // in a frame without IP options
+#define FIN 1
+#define SYN 2
+#define RST 4
+#define PSH 8
+#define ACK 16
+extern __xdata uint8_t everyone[6];
+uint16_t get16(const __xdata uint8_t *p);
+uint32_t get32(const __xdata uint8_t *p);
+void put16(__xdata uint8_t *p, uint16_t v);
+void put32(__xdata uint8_t *p, uint32_t v);
+void send_ip(const __xdata uint8_t *mac, const __xdata uint8_t *ip, uint8_t proto, uint16_t len);
+void arp_send(uint8_t op, const __xdata uint8_t *mac, const __xdata uint8_t *ip);
+void tcp_refuse(uint16_t len);
+
+#endif
