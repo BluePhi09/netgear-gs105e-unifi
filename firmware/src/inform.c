@@ -22,6 +22,15 @@
 static __xdata uint8_t buffer[SIZE + 1];
 static __xdata uint32_t next, sequence;
 static __xdata bool busy, locating;
+
+// A new network config is on trial until the controller has answered through it. If that does not happen, the old one
+// comes back, and the new one is not tried again for a while.
+#define TRIAL 150                        // seconds
+#define PAUSE 600
+static __xdata network_t before, wanted;
+static __xdata uint8_t before_version[17], failed_version[17];
+static __xdata bool trial;
+static __xdata uint32_t trial_ends, failed_until;
 __xdata uint8_t inform_result;
 
 static const __code uint8_t default_key[16] = {0xBA, 0x86, 0xF2, 0xBB, 0xE1, 0x07, 0xC7, 0xC5, 0x7E, 0xB5, 0xF2, 0x69, 0x07, 0x75, 0xC7, 0x12};
@@ -73,7 +82,8 @@ static void port_row(uint8_t p)
     port_link(p, &link);
     out_text(p ? ",{\"port_idx\":" : "{\"port_idx\":");
     out_number(p + 1);
-    out_text(",\"media\":\"GE\",\"speed_caps\":1048623,\"port_poe\":false,\"poe_caps\":0,\"autoneg\":true,\"enable\":true,\"jumbo\":false");
+    out_text(",\"media\":\"GE\",\"speed_caps\":1048623,\"port_poe\":false,\"poe_caps\":0,\"autoneg\":true,\"jumbo\":false");
+    flag("enable", !(settings.network.off >> p & 1));
     flag("is_uplink", p == client_port_in);
     flag("up", link.up);
     number("speed", link.speed);
@@ -113,7 +123,9 @@ static void say(void)
     }
     out_text("\",\"model\":\"" MODEL "\",\"model_display\":\"" MODEL_DISPLAY "\",\"version\":\"" MODEL_VERSION "\",\"hostname\":\"gs105e\"");
     ip_field("ip", my_ip);
-    ip_field("netmask", my_netmask);
+    // A controller that finds itself in the network of a pending device adopts it over SSH, which this one does not have.
+    // Without the netmask it cannot tell, and hands over the key in an answer to this.
+    if (settings.adopted) ip_field("netmask", my_netmask);
     ip_field("gateway_ip", my_gateway);
     out_text(",\"inform_url\":\"http://");
     out_ip(controller);
@@ -129,12 +141,12 @@ static void say(void)
     out_text(",\"discovery_response\":false,\"bootrom_version\":\"unknown\",\"inform_min_interval\":15,\"uplink\":\"eth0\",\"isolated\":false,"
              "\"internet\":true,\"has_fan\":false,\"has_temperature\":false,\"has_speaker\":false,\"has_eth1\":false,\"overheating\":false,"
              "\"total_max_power\":0,\"hw_caps\":0,\"fw_caps\":2,\"fw2_caps\":0,\"lldp_table\":[],\"ssh_session_table\":[],"
-             "\"switch_caps\":{\"feature_caps\":0,\"vlan_caps\":0,\"max_mirror_sessions\":0},\"sys_stats\":{\"mem_total\":49152,\"mem_used\":36000,"
+             "\"switch_caps\":{\"feature_caps\":0,\"vlan_caps\":6,\"max_mirror_sessions\":0},\"sys_stats\":{\"mem_total\":49152,\"mem_used\":36000,"
              "\"mem_buffer\":0},\"system-stats\":{\"mem\":\"73.2\",\"uptime\":\"");
     out_number(uptime);
     out_text("\"},\"if_table\":[{\"name\":\"eth0\",\"up\":true,\"full_duplex\":true,\"speed\":1000,\"num_port\":5");
     ip_field("ip", my_ip);
-    ip_field("netmask", my_netmask);
+    if (settings.adopted) ip_field("netmask", my_netmask);
     field("mac");
     out_char('"');
     out_mac(my_mac);
@@ -330,14 +342,35 @@ static void obey(void)
 
     if (is(type, "setparam")) {
         config = string(config);
-        if (take(line(mgmt, "cfgversion"), version, sizeof version) && strcmp((const char *)version, (const char *)settings.cfgversion)) {
-            memcpy(settings.cfgversion, version, sizeof version);
-            settings_save();
-            next = uptime + 1;
+#ifdef SHOW_CONFIG                       // for the lab: it holds the site's password hashes
+        put_text("mgmt_cfg:\n");
+        for (p = mgmt; p && *p; p++) put_char(*p);
+        put_text("system_cfg:\n");
+        for (p = config; p && *p; p++) put_char(*p);
+        put_text("system_cfg ends\n");
+#endif
+        if (!take(line(mgmt, "cfgversion"), version, sizeof version) || !strcmp((const char *)version, (const char *)settings.cfgversion)) return;
+        if (!strcmp((const char *)version, (const char *)failed_version) && uptime < failed_until) return;
+        if (config) {
+            if (!network_parse(config, &wanted)) {       // the controller goes on showing it as not applied
+                memcpy(failed_version, version, sizeof version);
+                failed_until = uptime + PAUSE;
+                return;
+            }
+            memcpy(&before, &settings.network, sizeof before);
+            memcpy(before_version, settings.cfgversion, sizeof before_version);
+            memcpy(&settings.network, &wanted, sizeof wanted);
+            network_apply(&settings.network);
+            trial = true;
+            trial_ends = uptime + TRIAL;
         }
+        memcpy(settings.cfgversion, version, sizeof version);
+        if (!trial) settings_save();
+        next = uptime + 1;
     } else if (is(type, "setdefault")) {
         settings_forget_adoption();
         settings_save();
+        network_apply(&settings.network);
         next = uptime + 5;
     } else if (is(type, "reboot")) {
         settings_save();
@@ -390,15 +423,30 @@ static void hear(void)
     memmove(buffer, h + HEAD, len);
     buffer[len] = 0;
     result(settings.adopted ? INFORM_CONNECTED : INFORM_PENDING);
+    if (trial) {
+        trial = false;
+        settings_save();
+        put_text("inform: the new network works\n");
+    }
     obey();
 }
 
 void inform_poll(void)
 {
+    if (trial && !busy && uptime >= trial_ends) {
+        put_text("inform: no controller through the new network, back to the old one\n");
+        trial = false;
+        memcpy(failed_version, settings.cfgversion, sizeof failed_version);
+        failed_until = uptime + PAUSE;
+        memcpy(&settings.network, &before, sizeof before);
+        memcpy(settings.cfgversion, before_version, sizeof before_version);
+        network_apply(&settings.network);
+        next = uptime + 3;
+    }
     if (busy) {
         if (client_state < CLIENT_DONE) return;
         busy = false;
-        next = uptime + (settings.adopted ? 28 : 10);
+        next = uptime + (trial ? 5 : settings.adopted ? 28 : 10);
         if (client_state == CLIENT_DONE) hear();
         else result(INFORM_FAILED);
         client_state = CLIENT_IDLE;

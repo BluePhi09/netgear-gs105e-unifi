@@ -8,6 +8,7 @@ import http.server
 import json
 import os
 import pathlib
+import socket
 import subprocess
 import sys
 import tempfile
@@ -25,7 +26,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 tap = subprocess.Popen([sys.executable, ROOT / "emulator/tap.py", "192.168.0.10/24", "4001", "4000"], stdout=subprocess.PIPE)
 tap.stdout.readline()
 os.environ["RTL51_ONE_HOST"] = "1"
-os.environ["RTL51_PORT"] = "2=127.0.0.1:4000,peer=127.0.0.1:4001"
+os.environ["RTL51_PORT"] = "2=127.0.0.1:4000,peer=127.0.0.1:4001 " + " ".join(f"{p}=127.0.0.1:40{p}0,peer=127.0.0.1:40{p}1" for p in (3, 4, 5))
 from emulator import Switch, flash  # noqa: E402
 
 DEFAULT = bytes.fromhex("ba86f2bbe107c7c57eb5f2690775c712")
@@ -115,6 +116,46 @@ def system_cfg(lines=350):
     return "".join(f"switch.port.{i % 5 + 1}.some.long.setting.{i}=\"enabled\"\n" for i in range(lines))
 
 
+VLANS = """switch.managementvlan=1
+switch.vlan.1.id=1
+switch.vlan.1.mode=untagged
+switch.vlan.1.status=enabled
+switch.vlan.2.id=30
+switch.vlan.2.mode=tagged
+switch.vlan.2.status=enabled
+switch.vlan.1.port.3.mode=exclude
+switch.vlan.2.port.3.mode=untagged
+switch.port.3.pvid=30
+"""
+
+
+class Port:
+    """What is plugged into one of the ports 3 to 5: raw frames."""
+
+    def __init__(self, n):
+        self.mac = bytes([2, 0, 0, 0, 9, n])
+        self.s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.s.bind(("127.0.0.1", 4001 + 10 * n))
+        self.to = ("127.0.0.1", 4000 + 10 * n)
+
+    def send(self, text, vlan=None, to=b"\xff" * 6):
+        tag = b"" if vlan is None else b"\x81\x00" + vlan.to_bytes(2)
+        self.s.sendto((to + self.mac + tag + b"\x88\xb5" + text).ljust(64, b"\0"), self.to)
+
+    def got(self, text, seconds=1.5):
+        """The VLAN tag (0: none) it arrived with, or None."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.s.settimeout(max(0.01, end - time.monotonic()))
+            try:
+                f = self.s.recv(2000)
+            except TimeoutError:
+                break
+            if text in f:
+                return int.from_bytes(f[14:16]) & 0xFFF if f[12:14] == b"\x81\x00" else 0
+        return None
+
+
 class Adoption(unittest.TestCase):
     def setUp(self):
         self.c = Controller()
@@ -126,7 +167,8 @@ class Adoption(unittest.TestCase):
 
     def adopt(self, s):
         self.start(s)
-        self.c.until("pending", lambda d, m: d)
+        said = self.c.until("pending", lambda d, m: d)
+        self.assertNotIn("netmask", json.dumps(said))      # it would make the controller try SSH
         self.c.adopt = True
         return self.c.until("adoption", lambda d, m: not d and m["cfgversion"] == "1" * 16)
 
@@ -136,7 +178,7 @@ class Adoption(unittest.TestCase):
             said = self.adopt(s)
             self.assertEqual((said["mac"], said["default"], said["ip"], said["inform_url"]),
                              ("02:00:00:00:01:05", False, "192.168.0.239", "http://192.168.0.10:8080/inform"))
-            self.assertEqual([p["up"] for p in said["port_table"]], [True, True, False, False, False])
+            self.assertEqual([p["up"] for p in said["port_table"]], [True] * 5)
             self.assertEqual([p["is_uplink"] for p in said["port_table"]], [False, True, False, False, False])
             self.assertGreater(said["port_table"][1]["rx_bytes"], 1000)
             c.queue.append(c.setparam("2222222222222222", system_cfg=system_cfg()))
@@ -170,6 +212,64 @@ class Adoption(unittest.TestCase):
             said = c.until("one more", lambda d, m: True)
             self.assertEqual((said["default"], said["cfgversion"], said["locating"]), (True, "0123456789abcdef", False))
             self.assertEqual(s.log().count("Loader start"), 1)
+
+    def test_vlans_and_ports(self):
+        c = self.c
+        a, b, d = ports = [Port(n) for n in (3, 4, 5)]
+        self.addCleanup(lambda: [p.s.close() for p in ports])
+
+        def reach(sender, text, vlan=None):
+            sender.send(text, vlan)
+            return [p.got(text) for p in ports if p is not sender]
+
+        def check():
+            self.assertEqual(reach(a, b"from the office"), [30, 30])
+            self.assertEqual(reach(b, b"from the lan"), [None, 0])
+            self.assertEqual(reach(b, b"tagged", 30), [0, 30])
+            self.assertEqual(reach(b, b"unknown", 77), [None, None])
+            self.assertEqual(reach(a, b"wrong", 1), [None, None])
+
+        with Switch(flash()) as s:
+            self.adopt(s)
+            self.assertEqual(reach(a, b"flat"), [0, 0])
+            self.assertEqual(reach(a, b"flat tagged", 77), [77, 77])
+            c.queue.append(c.setparam("a" * 16, system_cfg=VLANS))
+            c.until("VLANs", lambda _, m: m["cfgversion"] == "a" * 16)
+            s.wait("the new network works")
+            check()
+            # A restart keeps them
+            self.assertEqual(s.http("POST", "/restart", headers={"X-GS105E": "1"})[0], 200)
+            s.wait("network: VLANs 02", 2)
+            c.until("an inform", lambda _, m: m["uptime"] < 60)
+            check()
+            # A port off, and on again
+            c.queue.append(c.setparam("b" * 16, system_cfg=VLANS + "switch.port.5.status=disabled\n"))
+            said = c.until("port off", lambda _, m: m["cfgversion"] == "b" * 16)
+            self.assertEqual([(p["enable"], p["up"]) for p in said["port_table"]], [(True, True)] * 4 + [(False, False)])
+            self.assertEqual(reach(b, b"to nobody"), [None, None])
+            c.queue.append(c.setparam("c" * 16, system_cfg=VLANS))
+            c.until("port on", lambda _, m: m["cfgversion"] == "c" * 16 and m["port_table"][4]["up"])
+            check()
+            # What cannot be done is not confirmed
+            many = VLANS + "".join(f"switch.vlan.{n}.id={100 + n}\nswitch.vlan.{n}.mode=tagged\n" for n in range(3, 40))
+            c.queue.append(c.setparam("d" * 16, system_cfg=many))
+            s.wait("too many VLANs")
+            self.assertEqual(c.until("an inform", lambda _, m: True)["cfgversion"], "c" * 16)
+            # Forgotten: a plain switch again
+            c.queue.append(c.message("setdefault"))
+            c.until("being forgotten", lambda default, m: default)
+            self.assertEqual(reach(a, b"flat again"), [0, 0])
+
+    def test_a_config_that_locks_it_out_is_undone(self):
+        c = self.c
+        for bad in ("switch.vlan.1.port.2.mode=exclude\n", "switch.port.2.status=disabled\n"):
+            with self.subTest(bad), Switch(flash()) as s:
+                c.key = None
+                self.adopt(s)
+                c.queue.append(c.setparam("e" * 16, system_cfg=VLANS + bad))
+                s.wait("back to the old one", seconds=120)
+                self.assertEqual(c.until("an inform", lambda _, m: True, 90)["cfgversion"], "1" * 16)
+                self.assertNotIn("the new network works", s.log())
 
     def test_reset_button(self):
         c = self.c

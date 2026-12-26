@@ -4,6 +4,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "network.h"
 
 typedef struct {
     uint8_t magic[4];
@@ -13,6 +14,7 @@ typedef struct {
     uint8_t key[16];
     uint8_t cfgversion[17];        // text
     uint8_t server_time[16];       // text: the controller's clock in the last message that was obeyed
+    network_t network;
     uint8_t sum;                   // last: makes all bytes add up to 0x5A
 } settings_t;
 

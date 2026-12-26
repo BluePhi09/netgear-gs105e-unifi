@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import image  # noqa: E402
 
 EMULATOR = ROOT / ".cache/rtl51-gs105e"
-BUILD = ROOT / "firmware/build"
+BUILD = pathlib.Path(os.environ.get("GS105E_BUILD", ROOT / "firmware/build"))
 DUMP = (ROOT / "vendor/fullflash.bin").read_bytes()
 NETGEAR = (ROOT / "vendor/GS105Ev2_V1.6.0.25.bin").read_bytes()
 OURS = (BUILD / "gs105e-unifi.bin").read_bytes()
@@ -46,7 +46,7 @@ class Switch:
             self.port = s.getsockname()[1]
         self.log_file = open(d / "log", "wb")
         self.process = subprocess.Popen([EMULATOR, "boot", "-turbo", *os.environ.get("RTL51_ARGS", "").split(), "-http", f"127.0.0.1:{self.port}", "-write-flash", d / "out.bin",
-                                         *(["-port", os.environ["RTL51_PORT"]] if "RTL51_PORT" in os.environ else []), d / "in.bin"],
+                                         *(x for spec in os.environ.get("RTL51_PORT", "").split() for x in ("-port", spec)), d / "in.bin"],
                                         stdin=subprocess.PIPE, stdout=self.log_file, stderr=subprocess.STDOUT)
         return self
 

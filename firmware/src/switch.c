@@ -69,19 +69,16 @@ bool switch_start(void)
     reg_set(0x09DA, 0x0004);
     nic_start();
 
-    // One network for all ports, tags left alone: what an unmanaged switch does
-    reg_clear(0x07A8, 1);
     for (p = 0; p < PORTS; p++) reg_write(0x08A2 + p, 0x00BF);      // may send to ports 0 to 5 and 7
     reg_write(0x0A00, 0xFFFF);                                      // spanning tree: all open
 
-    // The front ports' own circuits: down, a moment, then up with autonegotiation
+    // The front ports' own circuits: down, a moment, then network_apply() brings them up
     reg_write(0x1D15, 0x0A69);
     for (p = 0; p < PORTS; p++) {
         reg_write(0x2000 + ((uint16_t)p << 5), 0x1940);
         reg_write(0x2014 + ((uint16_t)p << 5), 0);
     }
     pause(2);
-    for (p = 0; p < PORTS; p++) reg_write(0x2000 + ((uint16_t)p << 5), 0x1340);
     return true;
 }
 

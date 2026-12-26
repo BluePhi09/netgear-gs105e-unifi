@@ -6,13 +6,14 @@ __xdata settings_t settings;
 static __xdata settings_t other;
 static __xdata bool second;            // the current copy is in the second sector
 
-static const __code uint8_t magic[4] = {'G', '5', 'U', '1'};
+static const __code uint8_t magic[4] = {'G', '5', 'U', '2'};
 static const __code char default_cfgversion[] = "0123456789abcdef";       // what an unadopted UniFi device says
 
 static uint8_t sum_of(const __xdata settings_t *s)
 {
     const __xdata uint8_t *p = (const __xdata uint8_t *)s;
-    uint8_t sum = 0, n = sizeof *s;
+    uint8_t sum = 0;
+    uint16_t n = sizeof *s;
     while (n--) sum += *p++;
     return sum;
 }
@@ -37,7 +38,7 @@ void settings_load(void)
 bool settings_save(void)
 {
     uint32_t at = second ? FLASH_SETTINGS : FLASH_SETTINGS + FLASH_SECTOR;
-    uint8_t i;
+    uint16_t i;
     memcpy(settings.magic, magic, 4);
     settings.number++;
     settings.sum = 0;
@@ -59,6 +60,7 @@ void settings_forget_adoption(void)
     memset(settings.key, 0, 16);
     memset(settings.server_time, 0, sizeof settings.server_time);
     memcpy(settings.cfgversion, default_cfgversion, 17);
+    network_defaults(&settings.network);
 }
 
 void settings_defaults(void)

@@ -118,7 +118,10 @@ static void handle(void)
         if (!has("\nx-gs105e: 1")) out_text("HTTP/1.0 403 Forbidden\r\n\r\nheader missing");
         else if (request[6] == 'c' && !parse_ip(request + 17, settings.controller)) out_text("HTTP/1.0 400 Bad Request\r\n\r\nThat is not an IP address.");
         else {
-            if (request[6] == 'd') settings_defaults();
+            if (request[6] == 'd') {
+                settings_defaults();
+                network_apply(&settings.network);
+            }
             else settings_save();
             inform_soon();
             out_text("HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\nSaved.");

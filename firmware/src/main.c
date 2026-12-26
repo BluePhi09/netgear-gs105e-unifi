@@ -23,6 +23,8 @@ void main(void)
         restart_to_bootloader();
     }
     settings_load();
+    network_start();
+    network_apply(&settings.network);
     net_start();
     for (;;) {
         time_poll();
