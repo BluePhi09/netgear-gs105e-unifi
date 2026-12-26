@@ -29,7 +29,8 @@ to Netgear's bootloader, where Netgear's firmware can be installed.
 
 **The page has no password until you set one there.** It is sent, and kept in the switch, unencrypted.
 
-Holding the reset button for 5 seconds forgets everything: controller, VLANs, ports, address and password.
+Holding the reset button until the lights come on, about 5 seconds, forgets everything: controller, VLANs, ports, address
+and password. Holding it for 15 seconds leads to Netgear's bootloader.
 
 ## Building
 

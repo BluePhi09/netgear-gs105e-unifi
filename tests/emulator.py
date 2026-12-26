@@ -111,13 +111,30 @@ class Firmware(unittest.TestCase):
             self.assertEqual(s.http("GET", "/status")[0], 200)
             s.wait("guard: this start is good")
         self.assertEqual(s.flash[BOOTLOG:BOOTLOG + 2], b"\x00\xff")
+        with Switch(s.flash) as s:                       # now it has shown that it can be reached
+            s.wait("guard: this start is good")
+
+    def test_without_network_it_goes_back_to_the_bootloader(self):
+        f = flash()
+        for n in range(5):
+            with Switch(f) as s:
+                s.up()
+                time.sleep(25)
+                self.assertIn(f"failed starts before this one 0{n}", s.log())
+                self.assertNotIn("this start is good", s.log())
+            f = s.flash
+        with Switch(f) as s:
+            s.wait("loader start")
+            self.assertIn(b"Loader Mode", s.http("GET", "/login.cgi")[1])
 
     def test_only_its_own_flash_changes(self):
         before = flash()
         with Switch(before) as s:
+            s.up().http("GET", "/status")
             s.wait("guard: this start is good")
         changed = [i for i in range(len(before)) if before[i] != s.flash[i]]
-        self.assertEqual(changed, [BOOTLOG])
+        self.assertEqual(changed[0], BOOTLOG)
+        self.assertTrue(all(BOOTLOG + 256 <= i < BOOTLOG + 300 for i in changed[1:]), changed)
 
     def test_restart_needs_the_header(self):
         with Switch(flash()) as s:
@@ -185,6 +202,7 @@ class Firmware(unittest.TestCase):
         f = bytearray(flash())
         f[BOOTLOG:BOOTLOG + 256] = bytes(256)
         with Switch(f) as s:
+            s.up().http("GET", "/status")
             s.wait("guard: this start is good")
         self.assertEqual(s.flash[BOOTLOG:BOOTLOG + 256], b"\x00" + b"\xff" * 255)
 

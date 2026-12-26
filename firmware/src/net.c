@@ -2,6 +2,7 @@
 #include "sfr.h"      // before net.h: its IP register gives way to our IP offset
 #include "client.h"
 #include "dns.h"
+#include "guard.h"
 #include "hw.h"
 #include "neighbors.h"
 #include "net.h"
@@ -445,6 +446,7 @@ static void tcp_in(uint16_t len)
         if (ack != tcp_seq + 1) return;
         tcp_seq++;
         tcp_state = TCP_OPEN;
+        guard_connected();
         http_open();
     } else if (tcp_answered && ack != tcp_seq) {
         uint32_t confirmed = ack - tcp_seq;

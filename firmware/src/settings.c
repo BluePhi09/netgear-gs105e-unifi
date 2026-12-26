@@ -75,12 +75,19 @@ void settings_defaults(void)
 }
 
 // The reset button pulls pin 1 low, as Netgear's firmware reads it. It counts only after it was seen released, so one
-// that is stuck does not reset the switch at every start.
+// that is stuck does not reset the switch at every start. The lights come on when letting go means the defaults.
+__xdata bool button_long;
+
 void button_poll(void)
 {
     static __xdata bool released, held;
     static __xdata uint32_t since;
     if (reg_read(0x1D19) & 2) {
+        if (button_long) {
+            put_text("reset button: back to the defaults\n");
+            settings_defaults();
+            restart();
+        }
         released = true;
         held = false;
         return;
@@ -89,9 +96,12 @@ void button_poll(void)
     if (!held) {
         held = true;
         since = uptime;
-    } else if (uptime - since > 5) {
-        put_text("reset button: back to the defaults\n");
+    } else if (uptime - since > 15) {
+        put_text("reset button: to the bootloader\n");
         settings_defaults();
-        restart();
+        restart_to_bootloader();
+    } else if (uptime - since > 5 && !button_long) {
+        put_text("reset button: let go for the defaults\n");
+        button_long = true;
     }
 }

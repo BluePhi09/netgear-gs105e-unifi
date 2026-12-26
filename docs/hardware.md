@@ -23,8 +23,10 @@ firmware writes to the chip is only checked for the right value in the right reg
 
 1. Keep a copy of the switch's own flash if it can be read, and Netgear's 1.6.0.25 image at hand.
 2. Connect one computer and nothing else. Install through Netgear's own page.
-3. Look at link, ping and page. Five starts that fail within 20 seconds each lead back to the bootloader's upload page,
-   at 192.168.0.239 or the address DHCP gives it.
+3. Look at link, ping and page. If there is no network at all, two ways lead back to the bootloader's upload page, at
+   192.168.0.239 or the address DHCP gives it: hold the reset button for 15 seconds, or switch it off and on six times.
+   The second one works until this version has once had a connection; after that only starts that fail within 20 seconds
+   count.
 4. If neither the page nor the bootloader answers, only a serial adapter (3.3 V, 38400 baud) or a flash programmer helps.
 5. Then adopt it, and only then connect the rest.
 

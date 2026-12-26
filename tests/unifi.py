@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Adoption by a stand-in controller that follows dragoman's description of the protocol. `make -C firmware test`.
 
-Runs in a network namespace of its own; the switch gets 192.168.0.239 from the emulator and the controller is
+Runs in network namespaces of its own; the switch gets 192.168.0.239 from the emulator and the controller is
 192.168.0.10, on port 2."""
 
 import http.server
@@ -9,6 +9,7 @@ import json
 import os
 import pathlib
 import random
+import re
 import socket
 import struct
 import subprocess
@@ -19,6 +20,15 @@ import time
 import unittest
 
 if "GS105E_NS" not in os.environ:
+    if len(sys.argv) == 1:               # all of them at once: each in a network of its own, and mostly waiting
+        names = re.findall(r"^    def (test_\w+)", pathlib.Path(__file__).read_text(), re.M)
+        runs = [(n, subprocess.Popen([sys.executable, __file__, f"Adoption.{n}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)) for n in names]
+        bad = 0
+        for name, run in runs:
+            text = run.communicate()[0]
+            bad += run.returncode != 0
+            print(f"{name}: {'ok' if run.returncode == 0 else 'FAILED' + chr(10) + text}", flush=True)
+        sys.exit(bool(bad))
     os.execvpe("unshare", ["unshare", "-rn", sys.executable, *sys.argv], {**os.environ, "GS105E_NS": "1"})
 
 from cryptography.exceptions import InvalidTag  # noqa: E402
@@ -651,13 +661,21 @@ switch.port.4.stormctrl.ucast=9000
                 c.queue.append(c.setparam("2" * 16, system_cfg=VLANS + "switch.port.4.status=disabled\n"))
                 s.wait("the new network works")
                 press.write_text("1")
+                s.wait("let go for the defaults")
+                press.unlink()
                 s.wait("back to the defaults")
-                s.wait("dhcp: address", 2)         # still held: it must not go round in circles
-                time.sleep(4)
+                press.write_text("1")              # stuck from now on: it must not go round in circles
+                s.wait("dhcp: address", 2)
+                time.sleep(20)
                 self.assertEqual(s.log().count("back to the defaults"), 1)
                 got = json.loads(s.http("GET", "/status")[1])
                 self.assertIn("network: VLANs 00, ports off 00", s.log().split("back to the defaults")[1])
                 self.assertEqual((got["adopted"], got["controller"]), (False, "192.168.0.1"))
+                press.unlink()
+                time.sleep(2)
+                press.write_text("1")              # and long
+                s.wait("to the bootloader", seconds=60)
+                s.wait("loader start")
             self.assertNotIn(KEY, s.flash)
 
 

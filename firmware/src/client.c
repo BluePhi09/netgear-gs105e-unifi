@@ -1,5 +1,6 @@
 #include <string.h>
 #include "client.h"
+#include "guard.h"
 #include "hw.h"
 #include "net.h"
 #include "switch.h"
@@ -121,6 +122,7 @@ void client_in(uint16_t len)
         window = get16(t + 14);
         seq++;
         expected = their + 1;
+        guard_connected();
         enter(CLIENT_SEND);
         return;
     }

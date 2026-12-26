@@ -465,7 +465,7 @@ static void hear(void)
 
 void inform_poll(void)
 {
-    lights(locating ? (ticks & 32 ? LIGHTS_ON : LIGHTS_OFF) : settings.dark ? LIGHTS_OFF : LIGHTS_NORMAL);
+    lights(button_long ? LIGHTS_ON : locating ? (ticks & 32 ? LIGHTS_ON : LIGHTS_OFF) : settings.dark ? LIGHTS_OFF : LIGHTS_NORMAL);
     if (trial && !busy && uptime >= trial_ends) {
         put_text("inform: no controller through the new network, back to the old one\n");
         trial = false;

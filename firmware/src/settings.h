@@ -27,6 +27,7 @@ void settings_load(void);
 bool settings_save(void);
 void settings_forget_adoption(void);
 void settings_defaults(void);       // the password too
-void button_poll(void);            // held for 5 seconds: defaults, and a restart
+extern __xdata bool button_long;   // held for 5 seconds by now
+void button_poll(void);            // held for 5 to 15 seconds: defaults, and a restart; longer: to the bootloader
 
 #endif
