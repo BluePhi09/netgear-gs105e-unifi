@@ -25,6 +25,8 @@ from cryptography.exceptions import InvalidTag  # noqa: E402
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+LOSS = pathlib.Path(tempfile.gettempdir()) / f"gs105e-loss-{os.getpid()}"
+os.environ["GS105E_LOSS"] = str(LOSS)
 tap = subprocess.Popen([sys.executable, ROOT / "emulator/tap.py", "192.168.0.10/24", "4001", "4000"], stdout=subprocess.PIPE)
 tap.stdout.readline()
 os.environ["RTL51_ONE_HOST"] = "1"
@@ -597,6 +599,44 @@ switch.port.4.stormctrl.ucast=9000
                 s.wait("back to the old one", seconds=300)
                 self.assertEqual(c.until("an inform", lambda _, m: True, 90)["cfgversion"], "1" * 16)
                 self.assertNotIn("the new network works", s.log())
+
+    def test_a_refused_config_is_tried_again(self):
+        """Perhaps only the controller was away. With a firmware that waits seconds instead of minutes."""
+        c = self.c
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["make", "-C", ROOT / "firmware", f"B={d}", "EXTRA=-DTRIAL=25 -DPAUSE=20"], check=True, stdout=subprocess.DEVNULL)
+            quick = (pathlib.Path(d) / "gs105e-unifi.bin").read_bytes()
+        config = c.setparam("e" * 16, system_cfg=VLANS)
+        with Switch(flash(quick)) as s:
+            self.adopt(s)
+            c.queue.append(config)
+            answer, c.inform = c.inform, lambda packet: (503, b"") if s.log().count("network: VLANs 02") == 1 else answer(packet)
+            s.wait("back to the old one", seconds=200)
+            c.inform = answer
+            c.queue.append({**config, "server_time_in_utc": str(c.clock + 1000)})
+            c.until("the old one", lambda _, m: m["cfgversion"] == "1" * 16)
+            time.sleep(3)
+            self.assertEqual(s.log().count("network: VLANs 02"), 1)          # not at once
+            end = time.monotonic() + 200
+            while "the new network works" not in s.log() and time.monotonic() < end:
+                c.clock += 1000
+                c.queue[:] = [{**config, "server_time_in_utc": str(c.clock)}]
+                time.sleep(1)
+            c.until("the new one", lambda _, m: m["cfgversion"] == "e" * 16)
+
+    def test_lost_packets(self):
+        c = self.c
+        LOSS.touch()
+        self.addCleanup(LOSS.unlink)
+        with Switch(flash()) as s:
+            self.adopt(s)
+            for n in range(6):
+                end = time.monotonic() + 200
+                while c.informs[-1][1]["cfgversion"] != str(n) * 16 and time.monotonic() < end:
+                    c.queue[:] = [c.setparam(str(n) * 16, system_cfg=VLANS + system_cfg())]      # as often as it takes
+                    time.sleep(1)
+                self.assertEqual(c.informs[-1][1]["cfgversion"], str(n) * 16)
+            self.assertNotIn("back to the old", s.log())
 
     def test_reset_button(self):
         c = self.c

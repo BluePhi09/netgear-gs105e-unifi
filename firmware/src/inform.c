@@ -27,12 +27,16 @@ static __xdata uint32_t next, sequence;
 static __xdata bool busy, locating;
 
 // A new network config is on trial until the controller has answered through it. If that does not happen, the old one
-// comes back, and the new one is not tried again for a while.
+// comes back, and the new one is tried again after 10 minutes, 20, 40, .. 21 hours: perhaps only the controller was away.
+#ifndef TRIAL                            // tests/unifi.py has less patience
 #define TRIAL 150                        // seconds
 #define PAUSE 600
+#endif
+#define PAUSES 7                         // doublings
 static __xdata network_t before, wanted;
 static __xdata uint8_t before_version[17], failed_version[17];
 static __xdata bool trial;
+static __xdata uint8_t failures;
 static __xdata uint32_t trial_ends, failed_until;
 __xdata uint8_t inform_result;
 
@@ -313,6 +317,15 @@ static bool later(const __xdata uint8_t *a, const __xdata uint8_t *b)
     return strcmp((const char *)a, (const char *)b) > 0;
 }
 
+// `version` cannot be had: leave it alone for a while, longer each time.
+static void failed(const __xdata uint8_t *version)
+{
+    if (strcmp((const char *)version, (const char *)failed_version)) failures = 0;
+    memcpy(failed_version, version, sizeof failed_version);
+    failed_until = uptime + ((uint32_t)PAUSE << failures);
+    if (failures < PAUSES) failures++;
+}
+
 static void obey(void)
 {
     static __xdata uint8_t *__xdata type, *__xdata mgmt, *__xdata config, *__xdata command, *__xdata time, *__xdata interval;
@@ -373,8 +386,7 @@ static void obey(void)
         if (!strcmp((const char *)version, (const char *)failed_version) && uptime < failed_until) return;
         if (config) {
             if (!network_parse(config, &wanted)) {       // the controller goes on showing it as not applied
-                memcpy(failed_version, version, sizeof version);
-                failed_until = uptime + PAUSE;
+                failed(version);
                 return;
             }
             memcpy(&before, &settings.network, sizeof before);
@@ -457,8 +469,7 @@ void inform_poll(void)
     if (trial && !busy && uptime >= trial_ends) {
         put_text("inform: no controller through the new network, back to the old one\n");
         trial = false;
-        memcpy(failed_version, settings.cfgversion, sizeof failed_version);
-        failed_until = uptime + PAUSE;
+        failed(settings.cfgversion);
         memcpy(&settings.network, &before, sizeof before);
         memcpy(settings.cfgversion, before_version, sizeof before_version);
         network_apply(&settings.network);
