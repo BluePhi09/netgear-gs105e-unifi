@@ -2,9 +2,36 @@
 
 Firmware for the Netgear GS105Ev2 that a UniFi controller adopts as a USW Flex Mini.
 
-**Never run on a real switch.** In the emulator it starts behind Netgear's bootloader, is adopted by UniFi Network
-10.6.109 and reports link, speed and traffic. It confirms settings from UniFi, VLANs and disabled ports included,
-**without applying them**. Its web page has no login.
+**Never run on a real switch.** In the emulator it starts behind Netgear's bootloader, and UniFi Network 10.6.109 adopts
+it and manages it. `docs/hardware.md` lists what only the real switch can show.
+
+## What it does
+
+Everything the controller offers for a USW Flex Mini, and tagged VLANs for each port on top:
+
+- networks (up to 32), native VLAN and tagged VLANs of a port, management VLAN
+- port off, speed and duplex, flow control, isolation, egress limit, storm control, one mirror
+- traffic, errors, link, and the devices at each port (64 at most, 16 of them at the uplink)
+- fixed address or DHCP, name, lights off, locate, restart, forget; LLDP both ways
+
+A config that cuts it off from the controller is undone after 150 seconds. The controller then shows the switch as
+"Getting ready" until the setting is changed. It is tried again after 10 minutes, then 20, up to 21 hours.
+
+Not there: spanning tree and IGMP snooping (a Flex Mini has neither), firmware updates from UniFi (they would be
+Ubiquiti's; the command is ignored), UniFi's own discovery on port 10001, HTTPS. Jumbo frames always pass, whatever the
+controller says.
+
+## The switch without a controller
+
+It looks for its controller at the address the DHCP server names (option 43), then under the name `unifi`, then at the
+gateway. The page at its own address sets another one. The page also shows the ports, restarts the switch, and leads back
+to Netgear's bootloader, where Netgear's firmware can be installed.
+
+**The page has no password until you set one there.** It is sent, and kept in the switch, unencrypted.
+
+Holding the reset button for 5 seconds forgets everything: controller, VLANs, ports, address and password.
+
+## Building
 
     emulator/setup.sh               builds the emulator
     make -C firmware                builds firmware/build/gs105e-unifi.bin
@@ -12,5 +39,5 @@ Firmware for the Netgear GS105Ev2 that a UniFi controller adopts as a USW Flex M
     make -C firmware test           all tests
     python3 tests/lab.py up         a real controller in Docker, with the emulated switch
 
-`toolchain/bin/sdcc` is SDCC 4.6.0 with the patches in RTLPlayground's `sdcc/` directory; plain 4.6.0 was not tried. And `vendor/` needs `GS105Ev2_V1.6.0.25.bin` and a flash dump,
-`fullflash.bin`; neither is in the repository. See `docs/` for the image format and what is known of the chip.
+`toolchain/bin/sdcc` is SDCC 4.6.0 with the patches in RTLPlayground's `sdcc/` directory; plain 4.6.0 was not tried. And
+`vendor/` needs `GS105Ev2_V1.6.0.25.bin` and a flash dump, `fullflash.bin`; neither is in the repository.
