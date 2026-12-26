@@ -4,6 +4,7 @@
     lab.py up       controller, database, switch; prints the login of https://127.0.0.1:18443
     lab.py switch   the switch again, with the firmware built last (its settings are lost)
     lab.py adopt    presses Adopt and waits
+    lab.py plug 3   a computer at port 3, 4 or 5 says hello a few times
     lab.py device   what the controller has stored about the switch
     lab.py log      the switch's serial output
     lab.py down     removes all of it"""
@@ -107,7 +108,8 @@ def switch():
     docker("rm", "-f", SWITCH, check=False)
     (DIR / "flash.bin").write_bytes(flash() * 2)
     script = ("python3 -u /repo/emulator/tap.py 192.168.0.10/24 4001 4000 & sleep 1; "
-              "sleep infinity | RTL51_ONE_HOST=1 /repo/.cache/rtl51-gs105e boot -http 127.0.0.1:8081 -port 2=127.0.0.1:4000,peer=127.0.0.1:4001 /repo/.cache/lab/flash.bin")
+              "sleep infinity | RTL51_ONE_HOST=1 /repo/.cache/rtl51-gs105e boot -http 127.0.0.1:8081 -port 2=127.0.0.1:4000,peer=127.0.0.1:4001 "
+              + "".join(f"-port {p}=127.0.0.1:40{p}0,peer=127.0.0.1:40{p}1 " for p in (3, 4, 5)) + "/repo/.cache/lab/flash.bin")
     docker("run", "-d", "--name", SWITCH, "--network", f"container:{UNIFI}", "--cap-add", "NET_ADMIN", "--device", "/dev/net/tun",
            "-v", f"{ROOT}:/repo:ro", PYTHON, "sh", "-c", script)
     wait("switch", lambda: "dhcp: address" in log(), 90)
@@ -137,6 +139,17 @@ def adopt():
     print("not connected")
 
 
+def plug():
+    port = int(sys.argv[2])
+    say = f"""import socket, time
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+mac = bytes([2, 0, 0, 0, 9, {port}])
+for _ in range(40):
+    s.sendto((b"\\xff" * 6 + mac + b"\\x08\\x06\\0\\1\\x08\\0\\6\\4\\0\\1" + mac + bytes([192, 168, 0, 10{port}]) + bytes(6) + bytes([192, 168, 0, 1])).ljust(60, b"\\0"), ("127.0.0.1", 40{port}0))
+    time.sleep(2)"""
+    docker("exec", "-d", SWITCH, "python3", "-c", say)
+
+
 def device():
     d = API().login().device() or {}
     print(json.dumps({k: v for k, v in d.items() if "key" not in k and "guest_token" != k}, indent=1))
@@ -149,4 +162,4 @@ def down():
 
 
 if __name__ == "__main__":
-    {"up": up, "switch": switch, "adopt": adopt, "device": device, "log": lambda: print(log()), "down": down}[sys.argv[1]]()
+    {"up": up, "switch": switch, "adopt": adopt, "plug": plug, "device": device, "log": lambda: print(log()), "down": down}[sys.argv[1]]()

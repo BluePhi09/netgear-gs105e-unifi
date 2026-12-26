@@ -2,7 +2,9 @@
 #include "client.h"
 #include "gcm.h"
 #include "hw.h"
+#include "dns.h"
 #include "inform.h"
+#include "neighbors.h"
 #include "net.h"
 #include "settings.h"
 #include "switch.h"
@@ -17,6 +19,7 @@
 #define SIZE 24000
 #define PACKET 512                       // room for the HTTP header before it
 #define HEAD 40
+#define PLAIN 10240                      // 64 devices and all the rest are about 9 KB
 #define PORT 8080
 
 static __xdata uint8_t buffer[SIZE + 1];
@@ -42,6 +45,7 @@ void inform_controller(__xdata uint8_t *ip)
 {
     const __xdata uint8_t *from = settings.controller;
     if (!get32(from)) from = dhcp_controller;
+    if (!get32(from)) from = dns_controller;
     if (!get32(from)) from = my_gateway;
     memcpy(ip, from, 4);
 }
@@ -82,7 +86,11 @@ static void port_row(uint8_t p)
     port_link(p, &link);
     out_text(p ? ",{\"port_idx\":" : "{\"port_idx\":");
     out_number(p + 1);
-    out_text(",\"media\":\"GE\",\"speed_caps\":1048623,\"port_poe\":false,\"poe_caps\":0,\"autoneg\":true,\"jumbo\":false");
+    out_text(",\"media\":\"GE\",\"speed_caps\":1048623,\"port_poe\":false,\"poe_caps\":0,\"jumbo\":false");
+    text("op_mode", settings.network.mirror_to == p + 1 ? "mirror" : "switch");
+    flag("autoneg", !settings.network.port[p].link);
+    flag("flowctrl_rx", link.pause_in);
+    flag("flowctrl_tx", link.pause_out);
     flag("enable", !(settings.network.off >> p & 1));
     flag("is_uplink", p == client_port_in);
     flag("up", link.up);
@@ -105,7 +113,13 @@ static void port_row(uint8_t p)
     number("tx_broadcast", out_broadcast);
     number("rx_packets", port_count(p, MIB_IN_UNICAST) + in_multicast + in_broadcast);
     number("tx_packets", port_count(p, MIB_OUT_UNICAST) + out_multicast + out_broadcast);
-    out_text(",\"rx_errors\":0,\"tx_errors\":0,\"rx_dropped\":0,\"tx_dropped\":0,\"mac_table\":[]}");
+    number("rx_errors", port_count(p, MIB_IN_CRC) + port_count(p, MIB_IN_FRAGMENTS) + port_count(p, MIB_IN_JABBERS) + port_count(p, MIB_IN_UNDERSIZE));
+    number("tx_errors", port_count(p, MIB_OUT_LATE) + port_count(p, MIB_OUT_COLLISIONS));
+    number("rx_dropped", port_count(p, MIB_IN_DROPPED));
+    number("tx_dropped", port_count(p, MIB_OUT_DROPPED));
+    out_text(",\"mac_table\":[");
+    hosts_out(p);
+    out_text("]}");
     time_poll();
 }
 
@@ -121,7 +135,8 @@ static void say(void)
         out_char("0123456789ABCDEF"[my_mac[i] >> 4]);
         out_char("0123456789ABCDEF"[my_mac[i] & 15]);
     }
-    out_text("\",\"model\":\"" MODEL "\",\"model_display\":\"" MODEL_DISPLAY "\",\"version\":\"" MODEL_VERSION "\",\"hostname\":\"gs105e\"");
+    out_text("\",\"model\":\"" MODEL "\",\"model_display\":\"" MODEL_DISPLAY "\",\"version\":\"" MODEL_VERSION "\"");
+    text("hostname", (const char *)settings.network.name);
     ip_field("ip", my_ip);
     // A controller that finds itself in the network of a pending device adopts it over SSH, which this one does not have.
     // Without the netmask it cannot tell, and hands over the key in an answer to this.
@@ -140,8 +155,10 @@ static void say(void)
     flag("locating", locating);
     out_text(",\"discovery_response\":false,\"bootrom_version\":\"unknown\",\"inform_min_interval\":15,\"uplink\":\"eth0\",\"isolated\":false,"
              "\"internet\":true,\"has_fan\":false,\"has_temperature\":false,\"has_speaker\":false,\"has_eth1\":false,\"overheating\":false,"
-             "\"total_max_power\":0,\"hw_caps\":0,\"fw_caps\":2,\"fw2_caps\":0,\"lldp_table\":[],\"ssh_session_table\":[],"
-             "\"switch_caps\":{\"feature_caps\":0,\"vlan_caps\":6,\"max_mirror_sessions\":0},\"sys_stats\":{\"mem_total\":49152,\"mem_used\":36000,"
+             "\"total_max_power\":0,\"hw_caps\":0,\"fw_caps\":2,\"fw2_caps\":0,\"lldp_table\":[");
+    lldp_out();
+    out_text("],\"ssh_session_table\":[],"
+             "\"switch_caps\":{\"feature_caps\":44,\"vlan_caps\":6,\"max_mirror_sessions\":1},\"sys_stats\":{\"mem_total\":49152,\"mem_used\":36000,"
              "\"mem_buffer\":0},\"system-stats\":{\"mem\":\"73.2\",\"uptime\":\"");
     out_number(uptime);
     out_text("\"},\"if_table\":[{\"name\":\"eth0\",\"up\":true,\"full_duplex\":true,\"speed\":1000,\"num_port\":5");
@@ -165,7 +182,8 @@ static void send(void)
     if (settings.adopted) memcpy(key, settings.key, 16);
     else memcpy(key, default_key, 16);
 
-    out_start(h + HEAD, 8192);
+    hosts_scan(client_port_in);
+    out_start(h + HEAD, PLAIN);
     say();
     len = out - (h + HEAD);
     if (out_full) {
@@ -349,6 +367,8 @@ static void obey(void)
         for (p = config; p && *p; p++) put_char(*p);
         put_text("system_cfg ends\n");
 #endif
+        p = line(mgmt, "led_enabled");
+        if (p) settings.dark = *p == 'f';
         if (!take(line(mgmt, "cfgversion"), version, sizeof version) || !strcmp((const char *)version, (const char *)settings.cfgversion)) return;
         if (!strcmp((const char *)version, (const char *)failed_version) && uptime < failed_until) return;
         if (config) {
@@ -433,6 +453,7 @@ static void hear(void)
 
 void inform_poll(void)
 {
+    lights(locating ? (ticks & 32 ? LIGHTS_ON : LIGHTS_OFF) : settings.dark ? LIGHTS_OFF : LIGHTS_NORMAL);
     if (trial && !busy && uptime >= trial_ends) {
         put_text("inform: no controller through the new network, back to the old one\n");
         trial = false;
@@ -450,7 +471,7 @@ void inform_poll(void)
         if (client_state == CLIENT_DONE) hear();
         else result(INFORM_FAILED);
         client_state = CLIENT_IDLE;
-    } else if (from_dhcp && uptime >= next) {
+    } else if (get32(my_ip) && uptime >= next) {
         next = uptime + 15;
         send();
     }

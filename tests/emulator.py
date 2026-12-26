@@ -3,6 +3,7 @@
 
 Needs emulator/setup.sh to have run, and in vendor/ a flash dump (fullflash.bin) and Netgear's GS105Ev2_V1.6.0.25.bin."""
 
+import base64
 import http.client
 import json
 import os
@@ -106,7 +107,7 @@ class Firmware(unittest.TestCase):
             code, page = s.http("GET", "/")
             self.assertEqual((code, page[:15], page[-9:]), (200, b"<!DOCTYPE html>", b"</script>"))
             self.assertEqual(s.http("GET", "/nothing")[0], 404)
-            self.assertEqual(s.http("GET", "/", headers={"Referer": "a" * 1100})[0], 431)
+            self.assertEqual(s.http("GET", "/", headers={"Referer": "a" * 2100})[0], 431)
             self.assertEqual(s.http("GET", "/status")[0], 200)
             s.wait("guard: this start is good")
         self.assertEqual(s.flash[BOOTLOG:BOOTLOG + 2], b"\x00\xff")
@@ -126,6 +127,43 @@ class Firmware(unittest.TestCase):
                 self.assertEqual(s.http("GET", path)[0], 404)
             self.assertEqual(s.http("POST", "/restart", headers={"X-GS105E": "1"})[0], 200)
             s.wait("dhcp: address", 2)
+            self.assertEqual(s.http("GET", "/status")[0], 200)
+
+    def test_password(self):
+        def login(word, user="admin"):
+            return {"Authorization": "Basic " + base64.b64encode(f"{user}:{word}".encode()).decode()}
+
+        def change(word, **headers):
+            return s.http("POST", "/password", headers={"X-GS105E": "1", "X-Password": base64.b64encode(word.encode()).decode(), **headers})[0]
+
+        long = "ä:" * 10 + "+/"                                       # 32 bytes
+        with Switch(flash()) as s:
+            s.up()
+            self.assertFalse(json.loads(s.http("GET", "/status")[1])["password"])
+            self.assertEqual(s.http("POST", "/password")[0], 403)
+            self.assertEqual(change("x" * 33), 400)
+            self.assertEqual(change(long), 200)
+            for path in ("/", "/status", "/nothing"):
+                self.assertEqual(s.http("GET", path)[0], 401)
+            self.assertEqual(change("mine"), 401)
+            self.assertEqual(s.http("POST", "/bootloader", headers={"X-GS105E": "1"})[0], 401)
+            self.assertEqual(s.http("GET", "/status", headers=login(long))[0], 200)
+            for wrong in (long[:-1], long + "x", "", "x" * 200):
+                self.assertEqual(s.http("GET", "/status", headers=login(wrong))[0], 401)
+                time.sleep(2.5)
+            s.http("GET", "/status", headers=login("no"))
+            self.assertEqual(s.http("GET", "/status", headers=login(long))[0], 401)     # too soon after a wrong one
+            time.sleep(3.5)
+            self.assertEqual(s.http("POST", "/restart", headers={"X-GS105E": "1", **login(long)})[0], 200)
+            s.wait("dhcp: address", 2)
+            self.assertEqual(s.http("GET", "/status")[0], 401)
+            got = json.loads(s.http("GET", "/status", headers=login(long, ""))[1])
+            self.assertTrue(got["password"])
+            self.assertEqual(change("", **login(long)), 200)
+            self.assertEqual(s.http("GET", "/status")[0], 200)
+            self.assertEqual(change("again"), 200)
+            self.assertEqual(s.http("POST", "/defaults", headers={"X-GS105E": "1", **login("again")})[0], 200)
+            s.wait("dhcp: address", 3)
             self.assertEqual(s.http("GET", "/status")[0], 200)
 
     def test_failed_starts_lead_to_the_bootloader(self):

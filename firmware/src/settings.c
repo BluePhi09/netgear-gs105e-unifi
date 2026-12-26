@@ -6,7 +6,7 @@ __xdata settings_t settings;
 static __xdata settings_t other;
 static __xdata bool second;            // the current copy is in the second sector
 
-static const __code uint8_t magic[4] = {'G', '5', 'U', '2'};
+static const __code uint8_t magic[4] = {'G', '5', 'U', '3'};
 static const __code char default_cfgversion[] = "0123456789abcdef";       // what an unadopted UniFi device says
 
 static uint8_t sum_of(const __xdata settings_t *s)
@@ -61,11 +61,13 @@ void settings_forget_adoption(void)
     memset(settings.server_time, 0, sizeof settings.server_time);
     memcpy(settings.cfgversion, default_cfgversion, 17);
     network_defaults(&settings.network);
+    settings.dark = false;
 }
 
 void settings_defaults(void)
 {
     memset(settings.controller, 0, 4);
+    memset(settings.password, 0, PASSWORD);
     settings_forget_adoption();
     settings_save();
     // The other copy still holds the key

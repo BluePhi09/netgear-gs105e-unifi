@@ -10,6 +10,7 @@
 
 typedef struct {
     bool up, full_duplex;
+    bool pause_in, pause_out;  // flow control
     uint16_t speed;            // Mbit/s
 } link_t;
 
@@ -17,10 +18,20 @@ bool switch_start(void);       // false: not the chip this firmware is for, and 
 void port_link(uint8_t port, __xdata link_t *out);
 void port_counter(uint8_t port, uint8_t word, uint8_t words, __xdata uint16_t *out);     // 2 or 4 words, lowest first
 uint32_t port_count(uint8_t port, uint8_t word);
+enum { LIGHTS_NORMAL, LIGHTS_OFF = 2, LIGHTS_ON };
+void lights(uint8_t how);
 #define MIB_IN_OCTETS 0        // 4 words; the others have 2
+#define MIB_IN_CRC 4
+#define MIB_IN_FRAGMENTS 12
+#define MIB_IN_JABBERS 14
 #define MIB_IN_UNICAST 16
+#define MIB_IN_DROPPED 18
 #define MIB_IN_MULTICAST 20
 #define MIB_IN_BROADCAST 22
+#define MIB_IN_UNDERSIZE 36
+#define MIB_OUT_LATE 70
+#define MIB_OUT_COLLISIONS 74  // gave up after 16
+#define MIB_OUT_DROPPED 78
 #define MIB_OUT_UNICAST 82
 #define MIB_OUT_MULTICAST 84
 #define MIB_OUT_BROADCAST 86

@@ -1,4 +1,4 @@
-// VLANs and ports: read from the controller's system_cfg, and put into the chip.
+// VLANs, ports and our own address: read from the controller's system_cfg, and put into the chip.
 #ifndef NETWORK_H
 #define NETWORK_H
 
@@ -7,18 +7,33 @@
 #include "switch.h"
 
 #define VLANS 32
+#define NAME 24                    // bytes, with the zero at the end
 
 typedef struct {
     uint16_t id;
     uint8_t members, untagged;     // a bit for each port, port 1 lowest
 } vlan_t;
 
+#define LINK_FULL 4                // with 1, 2, 3 for 10, 100, 1000 Mbit/s; 0 is autonegotiation
+enum { STORM_BROADCAST, STORM_MULTICAST, STORM_UNICAST, STORMS };
+
+typedef struct {
+    uint16_t native;               // VLAN of frames without a tag
+    uint8_t link;
+    uint8_t storms;                // a bit for each kind that has a limit
+    uint16_t storm[STORMS];        // frames a second
+    uint32_t limit;                // kbit/s out of this port, 0 for none
+} port_t;
+
 typedef struct {
     uint8_t count;                 // 0: no VLANs, every frame passes as it is, like in an unmanaged switch
-    uint8_t off;                   // a bit for each port that is switched off
     uint16_t management;           // the VLAN this processor is in
-    uint16_t native[PORTS];
     vlan_t vlan[VLANS];
+    port_t port[PORTS];
+    uint8_t off, isolated, pause;  // a bit for each port: switched off, kept from other isolated ones, flow control
+    uint8_t mirror_from, mirror_to;        // port numbers from 1, or 0
+    uint8_t ip[4], netmask[4], gateway[4]; // ip all zero: DHCP
+    uint8_t name[NAME];
 } network_t;
 
 void network_defaults(__xdata network_t *n);

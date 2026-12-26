@@ -1,8 +1,11 @@
 #include <string.h>
 #include "sfr.h"      // before net.h: its IP register gives way to our IP offset
 #include "client.h"
+#include "dns.h"
 #include "hw.h"
+#include "neighbors.h"
 #include "net.h"
+#include "settings.h"
 #include "switch.h"
 
 __xdata uint8_t my_mac[6];
@@ -104,7 +107,10 @@ static void arp_in(uint16_t len)
 {
     __xdata uint8_t *a = rx_frame + 14;
     if (len < 42 || get16(a) != 1 || get16(a + 2) != 0x0800 || all(my_ip, 0, 4)) return;
-    if (get16(a + 6) == 2) client_arp(a + 8, a + 14);
+    if (get16(a + 6) == 2) {
+        client_arp(a + 8, a + 14);
+        dns_arp(a + 8, a + 14);
+    }
     if (get16(a + 6) != 1) return;
     if (same(a + 24, my_ip, 4)) arp_send(2, a + 8, a + 14);
 }
@@ -136,7 +142,7 @@ static void icmp_in(uint16_t len)
 
 // --- DHCP ---
 
-enum { DHCP_LOOKING, DHCP_ASKED, DHCP_BOUND, DHCP_RENEWING };
+enum { DHCP_LOOKING, DHCP_ASKED, DHCP_BOUND, DHCP_RENEWING, DHCP_NOT };
 #define FALLBACK_AFTER 15       // seconds without an answer until the address on the label is used
 static const __code uint8_t label_ip[4] = {192, 168, 0, 239};
 
@@ -147,8 +153,37 @@ static __xdata uint8_t dhcp_offer[4], dhcp_server[4];
 #define BOOTP (L4 + 8)
 #define OPTIONS (BOOTP + 240)
 
+void net_hop(const __xdata uint8_t *ip, __xdata uint8_t *hop)
+{
+    uint8_t i;
+    const __xdata uint8_t *to = ip;
+    for (i = 0; i < 4; i++)
+        if ((ip[i] ^ my_ip[i]) & my_netmask[i]) to = my_gateway;
+    memcpy(hop, to, 4);
+}
+
+void net_address(const __xdata uint8_t *ip, const __xdata uint8_t *netmask, const __xdata uint8_t *gateway)
+{
+    if (!get32(ip)) {
+        if (dhcp_state != DHCP_NOT) return;
+        memset(my_ip, 0, 4);
+        memset(my_gateway, 0, 4);
+        dhcp_state = DHCP_LOOKING;
+        dhcp_tries = 0;
+        dhcp_next = uptime + 2;
+        return;
+    }
+    dhcp_state = DHCP_NOT;
+    from_dhcp = false;
+    memcpy(my_ip, ip, 4);
+    memcpy(my_netmask, netmask, 4);
+    memcpy(my_gateway, gateway, 4);
+    arp_send(1, everyone, my_ip);
+}
+
 static void dhcp_send(uint8_t type)
 {
+    uint8_t n = strlen((const char *)settings.network.name);
     __xdata uint8_t *o = tx_frame + OPTIONS;
     memset(tx_frame + L4, 0, 8 + 240);
     put16(tx_frame + L4, 68);
@@ -166,10 +201,11 @@ static void dhcp_send(uint8_t type)
         *o++ = 50; *o++ = 4; memcpy(o, dhcp_offer, 4); o += 4;
         *o++ = 54; *o++ = 4; memcpy(o, dhcp_server, 4); o += 4;
     }
-    *o++ = 12; *o++ = 6;
-    *o++ = 'g'; *o++ = 's'; *o++ = '1'; *o++ = '0'; *o++ = '5'; *o++ = 'e';
+    *o++ = 12; *o++ = n;
+    memcpy(o, settings.network.name, n);
+    o += n;
     *o++ = 60; *o++ = 4; *o++ = 'u'; *o++ = 'b'; *o++ = 'n'; *o++ = 't';
-    *o++ = 55; *o++ = 3; *o++ = 1; *o++ = 3; *o++ = 43;
+    *o++ = 55; *o++ = 4; *o++ = 1; *o++ = 3; *o++ = 6; *o++ = 43;
     *o++ = 255;
     put16(tx_frame + L4 + 4, (uint16_t)(o - (tx_frame + L4)));
     send_ip(everyone, everyone, 17, (uint16_t)(o - (tx_frame + L4)));
@@ -202,7 +238,7 @@ static void dhcp_in(uint16_t len)
 {
     __xdata uint8_t *o = rx_frame + OPTIONS;
     __xdata uint8_t *end = rx_frame + L4 + len;
-    static __xdata uint8_t type, mask[4], router[4], server[4], controller[4];
+    static __xdata uint8_t type, mask[4], router[4], server[4], controller[4], dns[4];
     static __xdata uint32_t lease;
     if (len < 8 + 240 + 3 || rx_frame[BOOTP] != 2 || get32(rx_frame + BOOTP + 4) != dhcp_id || !same(rx_frame + BOOTP + 28, my_mac, 6) ||
         get32(rx_frame + BOOTP + 236) != 0x63825363UL)
@@ -212,6 +248,7 @@ static void dhcp_in(uint16_t len)
     memset(router, 0, 4);
     memset(server, 0, 4);
     memset(controller, 0, 4);
+    memset(dns, 0, 4);
     memset(mask, 255, 3);
     mask[3] = 0;
     while (o < end && *o != 255) {
@@ -223,6 +260,7 @@ static void dhcp_in(uint16_t len)
         if (*o == 53 && n == 1) type = o[2];
         if (n >= 4) {
             if (*o == 1) memcpy(mask, o + 2, 4);
+            if (*o == 6) memcpy(dns, o + 2, 4);
             if (*o == 3) memcpy(router, o + 2, 4);
             if (*o == 51) lease = get32(o + 2);
             if (*o == 54) memcpy(server, o + 2, 4);
@@ -254,8 +292,9 @@ static void dhcp_in(uint16_t len)
         }
         dhcp_state = DHCP_BOUND;
         from_dhcp = true;
+        dns_start(dns);
         arp_send(1, everyone, my_ip);
-    } else if (type == 6) {
+    } else if (type == 6 && dhcp_state != DHCP_BOUND && dhcp_state != DHCP_NOT) {
         dhcp_state = DHCP_LOOKING;
         if (from_dhcp) memset(my_ip, 0, 4);
         from_dhcp = false;
@@ -469,6 +508,7 @@ static void ip_in(uint16_t len)
     if (len < L4 || rx_frame[IP] != 0x45 || total < 20 || total > len - IP || get16(rx_frame + IP_FRAGMENT) & 0x3FFF) return;
     total -= 20;
     if (rx_frame[IP_PROTO] == 17) {
+        if (total >= 8 && get16(rx_frame + L4) == 53) dns_in(total);
         if (total >= 8 && get16(rx_frame + L4 + 2) == 68 && get16(rx_frame + L4) == 67) dhcp_in(total);
         return;
     }
@@ -479,7 +519,6 @@ static void ip_in(uint16_t len)
 
 void net_start(void)
 {
-    memset(everyone, 255, 6);
     dhcp_id = get32(my_mac + 2);
     dhcp_next = 2;                           // the ports need a moment to come up
 }
@@ -493,6 +532,15 @@ void net_poll(void)
         if (!len) break;
         entropy[len & 7] ^= TL0;
         entropy[TL0 & 7] += rx_frame[len - 1] ^ TH0;
+        if (get16(rx_frame + ETH_TYPE) == 0x8100 && len > 22) {
+            // From our own VLAN a frame should come without its tag; if the chip left it on, it goes here
+            uint8_t i;
+            if (get16(rx_frame + 16) != 0x88CC && (!settings.network.count || (get16(rx_frame + 14) & 0x0FFF) != settings.network.management)) continue;
+            for (i = 12; i--;) rx_frame[i + 4] = rx_frame[i];
+            rx_frame += 4;
+            len -= 4;
+        }
+        if (get16(rx_frame + ETH_TYPE) == 0x88CC) lldp_in(len);
         if (!(rx_frame[0] & 1) && !same(rx_frame, my_mac, 6)) continue;
         if (get16(rx_frame + ETH_TYPE) == 0x0806) arp_in(len);
         if (get16(rx_frame + ETH_TYPE) == 0x0800) ip_in(len);
@@ -500,7 +548,9 @@ void net_poll(void)
     }
     tcp_poll();
     client_poll();
-    if (uptime >= dhcp_next) dhcp_ask();
+    dns_poll();
+    lldp_poll();
+    if (dhcp_state != DHCP_NOT && uptime >= dhcp_next) dhcp_ask();
     if (all(my_ip, 0, 4) && uptime >= FALLBACK_AFTER && dhcp_state == DHCP_LOOKING) {
         uint8_t i;
         for (i = 0; i < 4; i++) my_ip[i] = label_ip[i];

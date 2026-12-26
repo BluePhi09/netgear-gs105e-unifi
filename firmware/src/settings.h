@@ -6,6 +6,8 @@
 #include <stdint.h>
 #include "network.h"
 
+#define PASSWORD 33
+
 typedef struct {
     uint8_t magic[4];
     uint32_t number;               // the higher one of the two copies counts
@@ -15,6 +17,8 @@ typedef struct {
     uint8_t cfgversion[17];        // text
     uint8_t server_time[16];       // text: the controller's clock in the last message that was obeyed
     network_t network;
+    bool dark;                     // lights off
+    uint8_t password[PASSWORD];    // text, for the web page; empty: it asks for none
     uint8_t sum;                   // last: makes all bytes add up to 0x5A
 } settings_t;
 
@@ -22,7 +26,7 @@ extern __xdata settings_t settings;
 void settings_load(void);
 bool settings_save(void);
 void settings_forget_adoption(void);
-void settings_defaults(void);
+void settings_defaults(void);       // the password too
 void button_poll(void);            // held for 5 seconds: defaults, and a restart
 
 #endif

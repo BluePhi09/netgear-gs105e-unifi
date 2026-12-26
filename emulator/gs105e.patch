@@ -81,7 +81,7 @@ index 389f21a..f2ffed1 100644
  		info.ExpectedChipID = uint32(chip.IDRTL8367C)
  	} else {
 diff --git a/pkg/netbridge/netbridge.go b/pkg/netbridge/netbridge.go
-index 3385185..3158e93 100644
+index 3385185..a6c824a 100644
 --- a/pkg/netbridge/netbridge.go
 +++ b/pkg/netbridge/netbridge.go
 @@ -12,6 +12,7 @@ import (
@@ -102,11 +102,21 @@ index 3385185..3158e93 100644
  			if arpOp == 1 && ip4 != [4]byte{0, 0, 0, 0} && targetIP != ip4 && targetIP != hostIP {
  				reply := make([]byte, 42)
  				copy(reply[0:6], senderMAC)
-@@ -1183,6 +1187,7 @@ var keptHeaders = map[string]string{
+@@ -377,7 +381,7 @@ func recomputeIPv4TCPChecksum(eth []byte) {
+ }
+ 
+ func (b *Bridge) handleSwitchDHCP(eth []byte) []byte {
+-	if len(eth) < 14+20+8+240 {
++	if len(eth) < 14+20+8+240 || os.Getenv("RTL51_NO_DHCP") != "" {
+ 		return nil
+ 	}
+ 	ip := eth[14:]
+@@ -1183,6 +1187,8 @@ var keptHeaders = map[string]string{
  	"authorization":  "Authorization",
  	"referer":        "Referer",
  	"cookie":         "Cookie",
 +	"x-gs105e":       "X-GS105E",
++	"x-password":     "X-Password",
  	"content-type":   "Content-Type",
  	"content-length": "Content-Length",
  }

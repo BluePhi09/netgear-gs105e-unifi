@@ -1,5 +1,6 @@
 #include "guard.h"
 #include "http.h"
+#include <string.h>
 #include "hw.h"
 #include "inform.h"
 #include "net.h"
@@ -23,6 +24,7 @@ void main(void)
         restart_to_bootloader();
     }
     settings_load();
+    memset(everyone, 255, 6);
     network_start();
     network_apply(&settings.network);
     net_start();

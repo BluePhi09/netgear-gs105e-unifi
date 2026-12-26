@@ -88,7 +88,19 @@ void port_link(uint8_t port, __xdata link_t *out)
     uint16_t v = reg_read(0x1352 + port);
     out->up = v >> 4 & 1;
     out->full_duplex = v >> 2 & 1;
+    out->pause_in = v >> 5 & 1;
+    out->pause_out = v >> 6 & 1;
     out->speed = out->up ? speeds[v & 3] : 0;
+}
+
+// Both lights of every port
+void lights(uint8_t how)
+{
+    static __xdata uint8_t now;
+    if (how == now) return;
+    now = how;
+    reg_write(0x1B08, 0x0155 * how);
+    reg_write(0x1B0A, 0x0155 * how);
 }
 
 void port_counter(uint8_t port, uint8_t word, uint8_t words, __xdata uint16_t *out)

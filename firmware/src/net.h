@@ -9,12 +9,14 @@ extern __xdata uint8_t my_mac[6];
 extern __xdata uint8_t my_ip[4];         // all zero while there is none
 extern __xdata uint8_t my_netmask[4];
 extern __xdata uint8_t my_gateway[4];
-extern __xdata bool from_dhcp;
+extern __xdata bool from_dhcp;            // false: one that was set, or the one on the label
 extern __xdata uint8_t dhcp_controller[4];     // the UniFi controller the DHCP server names (option 43), or zeros
 extern __xdata uint8_t entropy[8];             // stirred by when packets come and what is in them
 
 void net_start(void);
 void net_poll(void);
+void net_address(const __xdata uint8_t *ip, const __xdata uint8_t *netmask, const __xdata uint8_t *gateway);    // zeros: DHCP
+void net_hop(const __xdata uint8_t *ip, __xdata uint8_t *hop);     // whom to send to on the way there
 
 // The server on port 80. It calls these:
 void http_open(void);
@@ -24,7 +26,7 @@ void http_data(const __xdata uint8_t *data, uint16_t len);
 void tcp_answer(const __xdata uint8_t *data, uint16_t len);
 bool tcp_idle(void);
 
-// For client.c
+// For the other modules that speak on the network
 #ifndef MSS
 #define MSS 1460
 #endif

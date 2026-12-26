@@ -24,6 +24,18 @@ static XDATA uint8_t round_keys[176];
 static XDATA uint8_t block[16], counter[16], hash[16], first[16];
 static XDATA uint8_t multiples[16][16];     // of the hash key, by 4 bits
 
+static XDATA bool sealing;
+static XDATA uint8_t breaths;
+
+// Sealing takes seconds, so the network gets its turn in between: nothing it does touches what is being sealed.
+static void breathe(void)
+{
+    time_poll();
+    if (sealing && !(++breaths & 7)) {
+        net_poll();
+    }
+}
+
 // --- AES ---
 
 static void aes_key(const XDATA uint8_t *key)
@@ -129,7 +141,7 @@ static void hash_data(const XDATA uint8_t *p, uint16_t len)
         n = len < 16 ? (uint8_t)len : 16;
         for (i = 0; i < n; i++) hash[i] ^= *p++;
         hash_multiply();
-        time_poll();
+        breathe();
         len -= n;
     }
 }
@@ -177,7 +189,7 @@ static void crypt(XDATA uint8_t *p, uint16_t len)
         aes_block();
         n = len < 16 ? (uint8_t)len : 16;
         for (i = 0; i < n; i++) *p++ ^= block[i];
-        time_poll();
+        breathe();
         len -= n;
     }
 }
@@ -185,9 +197,11 @@ static void crypt(XDATA uint8_t *p, uint16_t len)
 void gcm_seal(const XDATA uint8_t *key, const XDATA uint8_t *header, XDATA uint8_t *data, uint16_t len)
 {
     uint8_t i;
+    sealing = true;
     start(key, header);
     crypt(data, len);
     hash_data(data, len);
+    sealing = false;
     hash_lengths(40, len);
     data += len;
     for (i = 0; i < 16; i++) *data++ = hash[i] ^ first[i];

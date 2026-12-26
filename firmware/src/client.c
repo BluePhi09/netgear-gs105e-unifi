@@ -58,12 +58,8 @@ static void enter(uint8_t state)
 
 void client_start(const __xdata uint8_t *ip, uint16_t port, const __xdata uint8_t *d, uint16_t len, __xdata uint8_t *a, uint16_t size)
 {
-    uint8_t i;
-    bool near = true;
     memcpy(to_ip, ip, 4);
-    for (i = 0; i < 4; i++)
-        if ((ip[i] ^ my_ip[i]) & my_netmask[i]) near = false;
-    memcpy(hop, near ? ip : my_gateway, 4);
+    net_hop(ip, hop);
     to_port = port;
     data = d;
     left = len;

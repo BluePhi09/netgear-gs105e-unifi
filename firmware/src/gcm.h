@@ -7,12 +7,14 @@
 
 #ifdef __SDCC
 #include "hw.h"
+#include "net.h"
 #define XDATA __xdata
 #define CODE __code
 #else                       // tests/crypto.py builds it for the PC
 #define XDATA
 #define CODE
 #define time_poll()
+#define net_poll()
 #endif
 
 #define GCM_TAG 16

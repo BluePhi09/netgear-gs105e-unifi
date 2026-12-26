@@ -8,7 +8,9 @@ import http.server
 import json
 import os
 import pathlib
+import random
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -128,32 +130,118 @@ switch.vlan.2.port.3.mode=untagged
 switch.port.3.pvid=30
 """
 
+VLANS_PLAIN = "".join(x + "\n" for x in VLANS.splitlines()[:7])
+
 
 class Port:
     """What is plugged into one of the ports 3 to 5: raw frames."""
 
     def __init__(self, n):
+        self.n = n
         self.mac = bytes([2, 0, 0, 0, 9, n])
         self.s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
         self.s.bind(("127.0.0.1", 4001 + 10 * n))
         self.to = ("127.0.0.1", 4000 + 10 * n)
 
+    def raw(self, frame):
+        self.s.sendto(frame.ljust(60, b"\0"), self.to)
+
     def send(self, text, vlan=None, to=b"\xff" * 6):
         tag = b"" if vlan is None else b"\x81\x00" + vlan.to_bytes(2)
-        self.s.sendto((to + self.mac + tag + b"\x88\xb5" + text).ljust(64, b"\0"), self.to)
+        self.raw(to + self.mac + tag + b"\x88\xb5" + text)
 
-    def got(self, text, seconds=1.5):
-        """The VLAN tag (0: none) it arrived with, or None."""
+    def frames(self, seconds):
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             self.s.settimeout(max(0.01, end - time.monotonic()))
             try:
-                f = self.s.recv(2000)
+                yield self.s.recv(2000)
             except TimeoutError:
-                break
+                return
+
+    def got(self, text, seconds=1.5):
+        """The VLAN tag (0: none) it arrived with, or None."""
+        for f in self.frames(seconds):
             if text in f:
                 return int.from_bytes(f[14:16]) & 0xFFF if f[12:14] == b"\x81\x00" else 0
         return None
+
+
+def udp(mac, to_mac, src, dst, sport, dport, data):
+    head = lambda check: struct.pack(">BBHHHBBH4s4s", 0x45, 0, 28 + len(data), 1, 0, 64, 17, check, bytes(map(int, src.split("."))), bytes(map(int, dst.split("."))))  # noqa: E731
+    total = sum(struct.unpack(">10H", head(0)))
+    total = (total & 0xFFFF) + (total >> 16)
+    return to_mac + mac + b"\x08\x00" + head(~(total + (total >> 16)) & 0xFFFF) + struct.pack(">HHHH", sport, dport, 8 + len(data), 0) + data
+
+
+class Router(Port):
+    """A DHCP and DNS server at 192.168.0.1 that knows one name. It keeps the questions."""
+
+    def __init__(self, n, unifi, lease=3600):
+        super().__init__(n)
+        self.unifi, self.lease, self.asked, self.hostnames, self.requests, self.nak = unifi, lease, [], [], 0, False
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        while True:
+            try:
+                self.s.settimeout(None)
+                f = self.s.recv(2000)
+            except OSError:
+                return
+            if f[12:14] == b"\x08\x06" and f[20:22] == b"\0\1" and f[38:42] == bytes([192, 168, 0, 1]):
+                self.raw(f[6:12] + self.mac + f[12:20] + b"\0\2" + self.mac + f[38:42] + f[22:32])
+            elif f[12:14] == b"\x08\x00" and f[23] == 17 and f[36:38] == b"\0\x43":
+                self.dhcp(f[42:])
+            elif f[12:14] == b"\x08\x00" and f[23] == 17 and f[36:38] == b"\0\x35":
+                self.dns(f)
+
+    def dhcp(self, q):
+        o, options = q[240:], {}
+        while o and o[0] != 255:
+            options[o[0]], o = o[2:2 + o[1]], o[2 + o[1]:]
+        self.hostnames.append(options[12].decode())
+        kind = 2 if options[53] == b"\1" else 5
+        if kind == 5:
+            self.requests += 1
+            if self.nak:
+                kind, self.nak = 6, False
+        me = bytes([192, 168, 0, 1])
+        a = bytearray(240)
+        a[0:3], a[4:8], a[16:20], a[28:34], a[236:240] = b"\2\1\6", q[4:8], bytes([192, 168, 0, 239]), q[28:34], q[236:240]
+        a += bytes([53, 1, kind, 54, 4]) + me + b"\x33\4" + self.lease.to_bytes(4) + b"\1\4\xff\xff\xff\0\3\4" + me + b"\6\4" + me + b"\xff"
+        self.raw(udp(self.mac, b"\xff" * 6, "192.168.0.1", "255.255.255.255", 67, 68, bytes(a)))
+
+    def dns(self, f):
+        q = f[42:]
+        self.asked.append(q[12:])
+        a = q[:2] + b"\x81\x80\0\1\0\2\0\0\0\0" + q[12:] + b"\xc0\x0c\0\5\0\1\0\0\0\x3c\0\2\xc0\x0c" + \
+            b"\xc0\x0c\0\1\0\1\0\0\0\x3c\0\4" + bytes(map(int, self.unifi.split(".")))
+        self.raw(udp(self.mac, f[6:12], "192.168.0.1", "192.168.0.239", 53, int.from_bytes(f[34:36]), a))
+
+
+class Trace:
+    """What the firmware wrote to the chip's registers."""
+
+    def __init__(self, test):
+        d = tempfile.TemporaryDirectory()
+        self.path = pathlib.Path(d.name) / "trace"
+        os.environ["RTL51_ARGS"] = f"-trace reg -trace-json -trace-file {self.path}"
+        test.addCleanup(d.cleanup)
+        test.addCleanup(os.environ.pop, "RTL51_ARGS")
+
+    def writes(self):
+        for line in self.path.read_text().splitlines():
+            if '"write"' in line:
+                try:
+                    e = json.loads(line)
+                    yield e["addr"], int(e["value"], 0) if isinstance(e["value"], str) else e["value"]
+                except ValueError:
+                    pass                 # the last one, half written
+
+    def registers(self):
+        return dict(self.writes())
 
 
 class Adoption(unittest.TestCase):
@@ -253,12 +341,251 @@ class Adoption(unittest.TestCase):
             # What cannot be done is not confirmed
             many = VLANS + "".join(f"switch.vlan.{n}.id={100 + n}\nswitch.vlan.{n}.mode=tagged\n" for n in range(3, 40))
             c.queue.append(c.setparam("d" * 16, system_cfg=many))
-            s.wait("too many VLANs")
+            s.wait("more than 32 VLANs")
             self.assertEqual(c.until("an inform", lambda _, m: True)["cfgversion"], "c" * 16)
             # Forgotten: a plain switch again
             c.queue.append(c.message("setdefault"))
             c.until("being forgotten", lambda default, m: default)
             self.assertEqual(reach(a, b"flat again"), [0, 0])
+
+    def test_port_settings(self):
+        c = self.c
+        trace = Trace(self)
+        a, b, d = ports = [Port(n) for n in (3, 4, 5)]
+        self.addCleanup(lambda: [p.s.close() for p in ports])
+
+        def set_ports(version, lines):
+            c.queue.append(c.setparam(version * 16, system_cfg=VLANS_PLAIN + lines))
+            said = c.until(f"config {version}", lambda _, m: m["cfgversion"] == version * 16)
+            s.wait("the new network works", int(version, 16) - 1)
+            time.sleep(1)
+            return said["port_table"]
+
+        def reach(sender, text):
+            sender.send(text)
+            return [p.got(text) for p in ports if p is not sender]
+
+        with Switch(flash()) as s:
+            self.adopt(s)
+            now = set_ports("2", """switch.port.1.autoneg=disabled
+switch.port.1.speed=100
+switch.port.1.duplex=enabled
+switch.port.3.autoneg=disabled
+switch.port.3.speed=10
+switch.port.3.duplex=disabled
+switch.port.4.autoneg=disabled
+switch.port.4.speed=1000
+switch.port.4.duplex=enabled
+switch.port.5.flowctrl=enabled
+switch.port.3.egress_rate_limit_kbps=50000
+switch.port.4.egress_rate_limit_kbps=1
+switch.port.5.egress_rate_limit_kbps=9999999
+switch.port.3.stormctrl.status=enabled
+switch.port.3.stormctrl.type=rate
+switch.port.3.stormctrl.bcast=100
+switch.port.4.stormctrl.mcast=200
+switch.port.4.stormctrl.ucast=9000
+""")
+            self.assertEqual([(p["speed"], p["full_duplex"], p["autoneg"]) for p in now],
+                             [(100, True, False), (1000, True, True), (10, False, False), (1000, True, False), (1000, True, True)])
+            r = trace.registers()
+            self.assertEqual(r[0x2084], 0x0DE1)
+            limits = [r[0x38C + 2 * p] | r[0x38D + 2 * p] << 16 for p in range(5)]
+            self.assertEqual(limits, [0x1FFFF, 0x1FFFF, 6250, 1, 0x1FFFF])
+            # Port 3: broadcast by meter 20, 100 frames. Port 4: multicast, known or not, by 25 and 26, unknown unicast by 27
+            self.assertEqual([r.get(x, 0) for x in (0xA40, 0xA41, 0xA43, 0xA42)], [4, 8, 8, 8])
+            self.assertEqual((r[0xA45] & 0xFF, r[0xA4D] >> 8, r[0xA5D] >> 8, r[0xA55] >> 8), (20, 25, 26, 27))
+            self.assertEqual([r[0x1400 + 2 * m] for m in (20, 25, 26, 27)], [100, 200, 200, 0x1FFF])
+            self.assertEqual(r[0x1441], 1 << 4 | 7 << 9)
+
+            set_ports("3", "switch.port.3.isolation=enabled\nswitch.port.4.isolation=enabled\n")
+            self.assertEqual(reach(a, b"alone"), [None, 0])
+            self.assertEqual(reach(d, b"to both"), [0, 0])
+            r = trace.registers()
+            self.assertEqual([r.get(x, 0) for x in (0xA40, 0xA41, 0xA43, 0xA42)], [0] * 4)
+
+            now = set_ports("4", "switch.port.4.opmode=mirror\nswitch.port.4.mirror_port=3\n")
+            self.assertEqual([p["op_mode"] for p in now], ["switch"] * 3 + ["mirror", "switch"])
+            for p in (a, d):                                    # so both are learned
+                self.assertEqual(reach(p, b"hello %d" % p.n)[0 if p is d else 1], 0)
+            a.send(b"from the watched", to=d.mac)
+            self.assertEqual((d.got(b"from the watched"), b.got(b"from the watched")), (0, 0))
+            d.send(b"to the watched", to=a.mac)
+            self.assertEqual((a.got(b"to the watched"), b.got(b"to the watched")), (0, 0))
+            self.assertEqual(reach(b, b"watcher speaks"), [None, None])
+
+            now = set_ports("5", "")                             # and all of it back
+            self.assertEqual([(p["speed"], p["full_duplex"], p["autoneg"]) for p in now], [(1000, True, True)] * 5)
+            self.assertEqual([reach(p, b"plain %d" % p.n) for p in ports], [[0, 0]] * 3)
+            # Asked for what it cannot do, it changes nothing and does not say it did
+            for n, (lines, why) in enumerate({
+                "switch.port.4.opmode=mirror\nswitch.port.4.mirror_port=4\n": "this mirror",
+                "switch.port.4.opmode=mirror\n": "this mirror",
+                "switch.port.4.opmode=mirror\nswitch.port.4.mirror_port=1\nswitch.port.5.opmode=mirror\nswitch.port.5.mirror_port=1\n": "two mirrors",
+                "switch.port.4.opmode=aggregate\n": "aggregation",
+                "switch.port.4.autoneg=disabled\nswitch.port.4.speed=2500\n": "this speed",
+                "switch.port.4.pvid=5000\n": "this native VLAN",
+                "switch.managementvlan=7\n": "without the management VLAN",
+            }.items()):
+                c.queue.append(c.setparam(f"{n:x}bad".rjust(16, "0"), system_cfg=VLANS_PLAIN + lines))
+                s.wait(f"cannot do {why}", 2 if n == 1 else 1)
+                self.assertEqual(c.until("an inform", lambda _, m: True)["cfgversion"], "5" * 16)
+
+    def test_lights(self):
+        c = self.c
+        trace = Trace(self)
+        with Switch(flash()) as s:
+            self.adopt(s)
+            self.assertNotIn(0x1B08, dict(x for x in trace.writes() if x[1]))
+            c.queue.append(c.message("cmd", cmd="set-locate"))
+            c.until("locate", lambda _, m: m["locating"])
+            self.assertGreater([v for a, v in trace.writes() if a == 0x1B08].count(0x3FF), 1)
+            dark = c.setparam("1" * 16)
+            dark["mgmt_cfg"] = dark["mgmt_cfg"].replace("led_enabled=true", "led_enabled=false")
+            c.queue += [c.message("cmd", cmd="unset-locate"), dark]
+            dark["server_time_in_utc"] = str(c.clock + 1000)
+            c.until("no locate", lambda _, m: not m["locating"])
+            c.until("dark", lambda _, m: trace.registers()[0x1B08] == 0x2AA)
+            time.sleep(2)
+            r = trace.registers()
+            self.assertEqual((r[0x1B08], r[0x1B0A]), (0x2AA, 0x2AA))
+
+    def test_neighbors(self):
+        c = self.c
+        a, b, d = ports = [Port(n) for n in (3, 4, 5)]
+        self.addCleanup(lambda: [p.s.close() for p in ports])
+        with Switch(flash()) as s:
+            self.adopt(s)
+            c.queue.append(c.setparam("2" * 16, system_cfg=VLANS + "resolv.host.1.name=Desk-switch\n"))
+            c.until("VLANs", lambda _, m: m["cfgversion"] == "2" * 16)
+            for p in ports:
+                p.send(b"hello")
+            b.send(b"hello", 30)
+            for n in range(100):                              # more than are reported
+                d.mac = bytes([2, 0, 0, 1, 9, n])
+                d.send(b"hello")
+            said = c.until("hosts", lambda _, m: len(m["port_table"][4]["mac_table"]) > 1, 90)
+            tables = [{(h["mac"], h["vlan"]) for h in p["mac_table"]} for p in said["port_table"]]
+            self.assertEqual(tables[2], {("02:00:00:00:09:03", 30)})
+            self.assertEqual(tables[3], {("02:00:00:00:09:04", 1), ("02:00:00:00:09:04", 30)})
+            self.assertEqual(len(tables[1]), 1)               # this computer, at the uplink
+            self.assertGreater(len(tables[4]), 40)
+            self.assertLessEqual(sum(map(len, tables)), 64)
+            print("inform with", sum(map(len, tables)), "devices:", c.informs[-1][2], "bytes")
+            self.assertEqual(said["hostname"], "Desk-switch")
+            later = c.until("the next", lambda _, m: m["uptime"] > said["uptime"])
+            self.assertGreater(later["port_table"][2]["mac_table"][0]["uptime"], said["port_table"][2]["mac_table"][0]["uptime"])
+
+            # LLDP: what it says at each port, what it hears, and that it does not pass it on
+            for p in ports:
+                f = next(f for f in p.frames(90) if b"\x88\xcc" in f[12:18] and b"gs105e\x0c" not in f)      # not one from before the name
+                self.assertEqual(f[:12], bytes.fromhex("0180c200000e020000000105"))
+                self.assertEqual(f[12:14], b"\x88\xcc")
+                self.assertIn(b"\x02\x07\x04" + bytes.fromhex("020000000105") + b"\x04\x07\x07Port %d" % p.n, f)
+                self.assertIn(b"Desk-switch", f)
+            hello = bytes.fromhex("0180c200000e") + a.mac + b"\x88\xcc\x02\x07\x04" + a.mac + b"\x04\x05\x05e\"\\2\x06\x02"
+            a.raw(hello + b"\0\x78" + b"\0\0")
+            said = c.until("a neighbour", lambda _, m: m["lldp_table"])
+            self.assertEqual(said["lldp_table"], [{"local_port_name": "eth0", "is_wired": True, "local_port_idx": 3, "chassis_id": "02:00:00:00:09:03", "port_id": "e__2"}])
+            self.assertFalse([f for f in d.frames(1) if a.mac in f and b"\x88\xcc" in f])
+            a.raw(hello + b"\0\0" + b"\0\0")                  # says goodbye
+            c.until("no neighbour", lambda _, m: not m["lldp_table"])
+            # Spanning tree of the switches around passes
+            b.raw(bytes.fromhex("0180c2000000") + b.mac + b"\0\x26\x42\x42\x03 bpdu")
+            self.assertTrue(any(b" bpdu" in f for f in d.frames(2)))
+
+    def test_fixed_address(self):
+        c = self.c
+        fixed = "netconf.1.ip={}\nnetconf.1.netmask=255.255.255.0\nroute.1.gateway=192.168.0.1\n"
+        with Switch(flash()) as s:
+            self.adopt(s)
+            c.queue.append(c.setparam("2" * 16, system_cfg=VLANS + fixed.format("192.168.0.50")))
+            c.until("the address", lambda _, m: m["ip"] == "192.168.0.50" and m["cfgversion"] == "2" * 16)
+            s.wait("the new network works")
+            c.queue.append(c.message("reboot"))
+            s.wait("Loader start", 2)
+            c.until("the address after a restart", lambda _, m: m["ip"] == "192.168.0.50" and m["uptime"] < 60)
+            c.queue.append(c.setparam("3" * 16, system_cfg=VLANS + fixed.format("10.9.9.9")))       # nothing answers there
+            s.wait("back to the old one", seconds=300)
+            c.until("the old address", lambda _, m: m["ip"] == "192.168.0.50" and m["cfgversion"] == "2" * 16, 90)
+            c.queue.append(c.setparam("4" * 16, system_cfg=VLANS + "netconf.1.ip=0.0.0.0\n"))
+            c.until("DHCP again", lambda _, m: m["ip"] == "192.168.0.239" and m["cfgversion"] == "4" * 16)
+
+    def test_finds_the_controller_by_name(self):
+        c = self.c
+        os.environ["RTL51_NO_DHCP"] = "1"
+        self.addCleanup(os.environ.pop, "RTL51_NO_DHCP")
+        router = Router(3, "192.168.0.10", lease=120)
+        self.addCleanup(router.s.close)
+        with Switch(flash()) as s:
+            s.up()
+            c.until("pending", lambda default, m: default)
+            self.assertEqual(router.asked[0], b"\5unifi\0\0\1\0\1")
+            c.adopt = True
+            c.until("adoption", lambda default, m: not default)
+            c.queue.append(c.setparam("2" * 16, system_cfg="resolv.host.1.name=Office\n"))
+            c.until("the name", lambda _, m: m["hostname"] == "Office")
+            asked = router.requests
+            router.nak = True                                    # the server wants it to ask for another address
+            end = time.monotonic() + 90
+            while router.nak and time.monotonic() < end:
+                time.sleep(0.5)
+            s.wait("dhcp: address", 2)
+            self.assertGreater(router.requests, asked + 1)
+            self.assertEqual((router.hostnames[0], router.hostnames[-1]), ("gs105e", "Office"))
+            c.until("informs again", lambda default, m: not default)
+
+    def test_names_that_lead_out_of_the_network(self):
+        os.environ["RTL51_NO_DHCP"] = "1"
+        self.addCleanup(os.environ.pop, "RTL51_NO_DHCP")
+        router = Router(3, "198.51.100.7")
+        self.addCleanup(router.s.close)
+        with Switch(flash()) as s:
+            s.up()
+            end = time.monotonic() + 20
+            while not router.asked and time.monotonic() < end:
+                time.sleep(0.2)
+            time.sleep(1)
+            self.assertEqual(json.loads(s.http("GET", "/status")[1])["controller"], "192.168.0.1")
+
+    def test_damaged_packets(self):
+        c = self.c
+        r = random.Random(105)
+        a = Port(3)
+        self.addCleanup(a.s.close)
+        me, ip = bytes.fromhex("020000000105"), "192.168.0.239"
+        tcp = lambda port, flags: struct.pack(">HHIIBBHHH", 5555, port, 1, 1, 0x50, flags, 1000, 0, 0)  # noqa: E731
+
+        def ipv4(proto, data):
+            f = bytearray(udp(a.mac, me, "192.168.0.77", ip, 0, 0, b""))[:34]
+            f[16:18], f[23] = (20 + len(data)).to_bytes(2), proto
+            return bytes(f) + data
+
+        lldp = bytes.fromhex("0180c200000e") + a.mac + b"\x88\xcc\x02\x07\x04" + a.mac + b"\x04\x05\x05eth2\x06\x02\0\x78\0\0"
+        arp = me + a.mac + b"\x08\x06\0\1\x08\0\6\4\0\1" + a.mac + bytes([192, 168, 0, 77]) + bytes(6) + bytes([192, 168, 0, 239])
+        dns = b"\0\0\x81\x80\0\1\0\1\0\0\0\0\5unifi\0\0\1\0\1\xc0\x0c\0\1\0\1\0\0\0\x3c\0\4\xc0\xa8\0\x0a"
+        kinds = [lldp, arp, ipv4(1, b"\x08\0\0\0abcdefgh"), ipv4(6, tcp(80, 2) + b"\2\4\5\xb4"), ipv4(6, tcp(80, 24) + b"GET / HTTP/1.0\r\n\r\n"),
+                 udp(a.mac, me, "192.168.0.1", ip, 53, 53124, dns), udp(a.mac, b"\xff" * 6, "192.168.0.1", "255.255.255.255", 67, 68, bytes(236) + b"\x63\x82\x53\x63\x35\1\2\xff")]
+        with Switch(flash()) as s:
+            self.adopt(s)
+            for n in range(6000):
+                f = bytearray(r.choice(kinds))
+                for _ in range(r.randrange(4)):
+                    f[r.randrange(12, len(f))] = r.choice((0, 1, 255, r.randrange(256)))
+                if r.random() < 0.2:
+                    f = f[:r.randrange(14, len(f) + 1)]
+                if r.random() < 0.2:
+                    f += r.randbytes(r.randrange(1400))
+                if r.random() < 0.1:
+                    f[12:12] = b"\x81\0" + r.randbytes(2)
+                a.s.sendto(bytes(f[:1514]), a.to)
+                time.sleep(0.003)
+            said = c.until("an inform", lambda _, m: True, 90)
+            self.assertFalse(said["default"])
+            self.assertEqual(s.log().count("Loader start"), 1)
+            time.sleep(12)                                       # whatever connection it still thinks it has
+            self.assertEqual(s.http("GET", "/status")[0], 200)
+            c.until("another inform", lambda _, m: m["uptime"] > said["uptime"], 90)
 
     def test_a_config_that_locks_it_out_is_undone(self):
         c = self.c
@@ -267,24 +594,29 @@ class Adoption(unittest.TestCase):
                 c.key = None
                 self.adopt(s)
                 c.queue.append(c.setparam("e" * 16, system_cfg=VLANS + bad))
-                s.wait("back to the old one", seconds=120)
+                s.wait("back to the old one", seconds=300)
                 self.assertEqual(c.until("an inform", lambda _, m: True, 90)["cfgversion"], "1" * 16)
                 self.assertNotIn("the new network works", s.log())
 
     def test_reset_button(self):
         c = self.c
+        port = Port(3)
+        self.addCleanup(port.s.close)
         with tempfile.TemporaryDirectory() as d:
             press = pathlib.Path(d) / "press"
             os.environ["RTL51_PRESS"] = str(press)
             self.addCleanup(os.environ.pop, "RTL51_PRESS")
             with Switch(flash()) as s:
                 self.adopt(s)
+                c.queue.append(c.setparam("2" * 16, system_cfg=VLANS + "switch.port.4.status=disabled\n"))
+                s.wait("the new network works")
                 press.write_text("1")
                 s.wait("back to the defaults")
                 s.wait("dhcp: address", 2)         # still held: it must not go round in circles
                 time.sleep(4)
                 self.assertEqual(s.log().count("back to the defaults"), 1)
                 got = json.loads(s.http("GET", "/status")[1])
+                self.assertIn("network: VLANs 00, ports off 00", s.log().split("back to the defaults")[1])
                 self.assertEqual((got["adopted"], got["controller"]), (False, "192.168.0.1"))
             self.assertNotIn(KEY, s.flash)
 

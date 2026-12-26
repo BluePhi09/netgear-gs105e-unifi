@@ -171,7 +171,7 @@ def main():
             code = read_ihx(read(a.input).decode("ascii"))
             write(a.output, build(code))
             common = sum(at < COMMON_END for at in code)
-            print(f"{a.output}: common code {common} of {COMMON_LEN}, bank 3 {len(code) - common} of {0xC000 - HEADER} bytes")
+            print(f"{a.output}: common code {common} of {COMMON_LEN}, bank 3 {len(code) - common} of {0x10000 - 0x5014} bytes")
         elif a.cmd == "seal":
             write(a.output, seal(read(a.input)))
         else:
