@@ -42,7 +42,7 @@ tap = subprocess.Popen([sys.executable, ROOT / "emulator/tap.py", "192.168.0.10/
 tap.stdout.readline()
 os.environ["RTL51_ONE_HOST"] = "1"
 os.environ["RTL51_PORT"] = "2=127.0.0.1:4000,peer=127.0.0.1:4001 " + " ".join(f"{p}=127.0.0.1:40{p}0,peer=127.0.0.1:40{p}1" for p in (3, 4, 5))
-from emulator import Switch, flash  # noqa: E402
+from emulator import LABEL, Switch, flash, login  # noqa: E402
 from port22 import Announcements, hangs_up, knock, order  # noqa: E402
 
 DEFAULT = bytes.fromhex("ba86f2bbe107c7c57eb5f2690775c712")
@@ -878,7 +878,7 @@ switch.port.4.stormctrl.ucast=9000
         with Switch(flash()) as s:
             self.adopt(s)
             with socket.create_connection(("192.168.0.239", 80), timeout=30) as page:
-                page.sendall(b"GET /status HTTP/1.0\r\n")
+                page.sendall(f"GET /status HTTP/1.0\r\nAuthorization: {login(LABEL)['Authorization']}\r\n".encode())
                 seen = len(c.informs)
                 for n in range(40):                  # a connection that says nothing for 10 seconds is closed
                     time.sleep(1.5)

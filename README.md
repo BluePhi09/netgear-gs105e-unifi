@@ -25,8 +25,8 @@ ignored), SSH, HTTPS for the page or for reporting to the controller. Jumbo fram
 
 It has to be a **GS105Ev2**. Other models, also similar ones such as the GS105E v1 or GS108E, are not supported.
 
-There are two kinds with different bootloaders. Netgear's page shows the bootloader version. This firmware was only run
-on the kind whose version ends in `-VB` (`V1.4.0.5-VB`). On a chip it does not know it goes back to the bootloader.
+There are two kinds with different bootloaders. Netgear's page shows the bootloader version. Supported is the kind whose
+version ends in `-VB` (`V1.4.0.5-VB`). On a chip it does not know the firmware goes back to the bootloader.
 
 ## Installing
 
@@ -96,7 +96,7 @@ compiler:
 
     make -C firmware                builds firmware/build/gs105e-unifi.bin
 
-An SDCC in another place can be given with `make SDCC=...`; one without the patches was not tried.
+An SDCC in another place can be given with `make SDCC=...`; it needs the patches, too.
 
 For the emulator and the tests you also need Go and Python's `cryptography`:
 
