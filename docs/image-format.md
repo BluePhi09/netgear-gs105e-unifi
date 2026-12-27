@@ -1,7 +1,8 @@
 # The GS105Ev2's firmware image
 
 Read from Netgear's 1.6.0.15 and 1.6.0.25 and from a public flash dump of another GS105Ev2 with bootloader 1.4.0.5
-([libc0607/Realtek_switch_hacking](https://github.com/libc0607/Realtek_switch_hacking)). **Nothing here was tried on a real switch.**
+([libc0607/Realtek_switch_hacking](https://github.com/libc0607/Realtek_switch_hacking)). Uploading images built this way was
+tried on one real switch, marked VB; the rest was seen in the emulator.
 
 ## Update image
 
@@ -25,6 +26,8 @@ The header is five 32-bit numbers, high byte first:
 There is no signature. `tools/image.py check` verifies both checksums.
 
 ## Flash, 1 MB
+
+A switch marked VB has 2 MB: its MAC address and serial number are at `0x1fc000`, which on 1 MB is the same as `0xfc000`.
 
 | Address | What |
 |---|---|

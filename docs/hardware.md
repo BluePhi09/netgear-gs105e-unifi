@@ -64,6 +64,10 @@ A build with `EXTRA=-DPROBE` answers `GET /probe` with what it measured. On a sw
 - Timer 2's reload value is `0xFFDF`, and a byte on the serial line takes 870 counts of timer 0. That is 57600 baud, not
   the 38400 often named for this bootloader. No adapter was connected to see it.
 - The page's "Install other firmware" leads to the bootloader at the switch's own address, and an upload there works.
+- UniFi OS Server asks for devices on UDP port 10001 about every ten seconds. The switch takes it for its controller 9
+  seconds after the start, and is adopted by it.
+- **Open:** after it was removed in UniFi, it did not answer any more until it was unplugged. It came back unadopted, so
+  the command had arrived and was saved.
 - Chip number `0x6367`. Settings are written and read back; a restart keeps them.
 
 ## Seen on the real switch, with Netgear's firmware
