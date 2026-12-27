@@ -111,11 +111,6 @@ These also need three files in `vendor/` that are Netgear's and therefore not in
 - `GS105Ev2_loader_V1.4.0.5-VB.bin`, from Netgear's 1.5.0.4 download
 - `fullflash.bin`, the flash dump in [libc0607/Realtek_switch_hacking](https://github.com/libc0607/Realtek_switch_hacking)
 
-Every push is built on GitHub, without the tests, which need Netgear's files. A tag that begins with `v` becomes a
-release with the image and its checksum:
-
-    git tag v1.0.0 && git push origin v1.0.0
-
 ## How it is put together
 
 | | |
