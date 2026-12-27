@@ -4,8 +4,11 @@
     lab.py up       controller, database, switch; prints the login of https://127.0.0.1:18443
     lab.py switch   the switch again, with the firmware built last (its settings are lost)
     lab.py adopt    presses Adopt and waits
+    lab.py forget   makes the controller forget the switch, and adopts it again with the firmware built last
     lab.py plug 3   a computer at port 3, 4 or 5 says hello a few times
     lab.py device   what the controller has stored about the switch
+    lab.py tour     changes every kind of setting in the controller and watches the switch follow; ends with a lock-out
+    lab.py soak 30  so many minutes of devices, page requests and a killed controller
     lab.py log      the switch's serial output
     lab.py down     removes all of it"""
 
@@ -155,6 +158,116 @@ def device():
     print(json.dumps({k: v for k, v in d.items() if "key" not in k and "guest_token" != k}, indent=1))
 
 
+def forget():
+    print("forget", API().login()("/api/s/default/cmd/sitemgr", {"cmd": "delete-device", "mac": MAC}).get("meta"))
+    docker("rm", "-f", SWITCH, check=False)
+    time.sleep(5)
+    switch()
+    wait("pending", lambda: (API().login().device() or {}).get("state") == 2, 120)
+    time.sleep(12)
+    adopt()
+
+
+def tour():
+    api = API().login()
+    port = lambda d, n: d["port_table"][n - 1]  # noqa: E731
+    settled = lambda d: d["state"] == 1 and d["cfgversion"] == d["known_cfgversion"]  # noqa: E731
+    failed = []
+
+    def change(**what):
+        r = api(f"/api/s/default/rest/device/{api.device()['_id']}", what, "PUT")
+        if r.get("meta", {}).get("rc") != "ok":
+            print("  refused:", r)
+
+    def command(cmd, **more):
+        print(cmd, api("/api/s/default/cmd/devmgr", {"cmd": cmd, "mac": MAC, **more}).get("meta"))
+
+    def until(what, check, seconds=240):
+        start = time.monotonic()
+        while time.monotonic() - start < seconds:
+            try:
+                if check(api.device() or {}):
+                    print(f"ok      {what} ({time.monotonic() - start:.0f} s)", flush=True)
+                    return
+            except (KeyError, IndexError, TypeError):
+                pass
+            time.sleep(1)
+        failed.append(what)
+        print(f"FAILED  {what}", flush=True)
+
+    nets = {n.get("vlan"): n["_id"] for n in api("/api/s/default/rest/networkconf")["data"]}
+    if 30 not in nets:
+        r = api("/api/s/default/rest/networkconf", {"name": "v30", "purpose": "vlan-only", "vlan": 30, "vlan_enabled": True, "enabled": True})
+        nets[30] = r["data"][0]["_id"]
+    off = {"native_networkconf_id": "", "tagged_vlan_mgmt": "block_all", "forward": "customize", "port_security_enabled": True}
+    until("connected", settled)
+    change(port_overrides=[{"port_idx": 1, "autoneg": False, "speed": 100, "full_duplex": True, "isolation": True},
+                           {"port_idx": 3, "native_networkconf_id": nets[30], "forward": "customize", "tagged_vlan_mgmt": "block_all",
+                            "egress_rate_limit_kbps_enabled": True, "egress_rate_limit_kbps": 50000,
+                            "stormctrl_bcast_enabled": True, "stormctrl_bcast_rate": 100},
+                           {"port_idx": 4, "op_mode": "mirror", "mirror_port_idx": 3}, {"port_idx": 5, **off}])
+    until("speed, mirror, port off", lambda d: settled(d) and port(d, 1)["speed"] == 100 and port(d, 4)["op_mode"] == "mirror"
+          and not port(d, 5)["up"] and not port(d, 5)["enable"])
+    change(port_overrides=[])
+    until("all of it back", lambda d: settled(d) and port(d, 1)["speed"] == 1000 and port(d, 4)["op_mode"] == "switch" and port(d, 5)["up"])
+    change(config_network={"type": "static", "ip": "192.168.0.50", "netmask": "255.255.255.0", "gateway": "192.168.0.10", "dns1": "192.168.0.10"})
+    until("a fixed address", lambda d: settled(d) and d["ip"] == "192.168.0.50")
+    change(config_network={"type": "dhcp"})
+    until("DHCP", lambda d: settled(d) and d["ip"] == "192.168.0.239")
+    command("set-locate")
+    until("locating", lambda d: d["locating"])
+    command("unset-locate")
+    until("not locating", lambda d: not d["locating"])
+    starts = log().count("Loader start")
+    command("restart", reboot_type="soft")
+    until("a restart", lambda d: log().count("Loader start") > starts and settled(d) and d["uptime"] < 120)
+    old = api.device()["cfgversion"]
+    change(port_overrides=[{"port_idx": 2, **off}])
+    until("its uplink off", lambda d: d["cfgversion"] != old, 60)
+    undone = log().count("back to the old one")
+    until("undone", lambda d: log().count("back to the old one") > undone and time.time() - d["last_seen"] < 15 and port(d, 2)["up"], 400)
+    change(port_overrides=[])
+    until("connected again", settled)
+    print("failed:", failed or "nothing")
+
+
+def soak():
+    minutes = int(sys.argv[2])
+    print("starts, no answer, unreadable, nic restart:", *(log().count(x) for x in ("Loader start", "no answer", "unreadable", "nic restart")))
+    noise = f"""import random, socket, time, urllib.request
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+n = bad = 0
+end = time.monotonic() + {minutes * 60}
+while time.monotonic() < end:
+    for p in (3, 5):
+        mac = bytes([2, 0, 0, p, 9, random.randrange(120)])
+        s.sendto((b"\\xff" * 6 + mac + b"\\x08\\x06\\0\\1\\x08\\0\\6\\4\\0\\1" + mac + bytes([192, 168, 0, 100 + p]) + bytes(6) + bytes([192, 168, 0, 239])).ljust(60, b"\\0"), ("127.0.0.1", 4000 + 10 * p))
+    if random.random() < 0.2:
+        n += 1
+        try:
+            assert b"uptime" in urllib.request.urlopen("http://127.0.0.1:8081/status", timeout=15).read()
+        except Exception as e:
+            bad += 1
+            print("page:", e, flush=True)
+    time.sleep(0.3)
+print("page requests", n, "failed", bad, flush=True)"""
+    run = subprocess.Popen(["docker", "exec", SWITCH, "python3", "-c", noise])
+    api, start, last, killed = API().login(), time.monotonic(), None, False
+    while run.poll() is None:
+        now = time.monotonic() - start
+        if not killed and now > minutes * 15:
+            killed = True
+            print(f"{now:.0f} s: killing the controller", docker("exec", UNIFI, "sh", "-c", "for p in /proc/[0-9]*; do grep -q ^java $p/comm && kill -9 ${p#/proc/} && echo killed; done", check=False).strip(), flush=True)
+        d = api.device()
+        if d is None:
+            api("/api/login", {"username": "lab", "password": (DIR / "password").read_text()})
+        if (d or {}).get("state") != last:
+            last = (d or {}).get("state")
+            print(f"{now:.0f} s: state {last}", flush=True)
+        time.sleep(3)
+    print("starts, no answer, unreadable, nic restart:", *(log().count(x) for x in ("Loader start", "no answer", "unreadable", "nic restart")))
+
+
 def down():
     for name in (SWITCH, UNIFI, DB):
         docker("rm", "-f", "-v", name, check=False)
@@ -162,4 +275,4 @@ def down():
 
 
 if __name__ == "__main__":
-    {"up": up, "switch": switch, "adopt": adopt, "plug": plug, "device": device, "log": lambda: print(log()), "down": down}[sys.argv[1]]()
+    {"up": up, "switch": switch, "adopt": adopt, "forget": forget, "tour": tour, "soak": soak, "plug": plug, "device": device, "log": lambda: print(log()), "down": down}[sys.argv[1]]()
