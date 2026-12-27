@@ -2,8 +2,10 @@
 
 Firmware for the Netgear GS105Ev2 that a UniFi controller adopts as a USW Flex Mini.
 
-**Never run on a real switch.** In the emulator it starts behind Netgear's bootloader, and UniFi Network 10.6.109 adopts
-it and manages it. `docs/hardware.md` lists what only the real switch can show.
+**It runs on one real switch**, a GS105Ev2 marked VB: installed through Netgear's bootloader, it has its address, its
+page and its password, and updates itself the same way. No controller has adopted the real switch yet, and nothing
+behind its ports has been tried. In the emulator UniFi Network 10.6.109 adopts it and manages it. `docs/hardware.md`
+lists what the real switch has shown and what it still has to.
 
 ## What it does
 
