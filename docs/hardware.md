@@ -69,7 +69,12 @@ A build with `EXTRA=-DPROBE` answers `GET /probe` with what it measured. On a sw
 - Switching VLANs off in `0x07A8` is not enough. With the native VLANs, the check of what comes in (`0x07A9`) and the
   ports' tag rules left as they were, no DHCP answer reached the switch until it was restarted; the emulator shows
   nothing of it. Which of them does it was not looked for: all go back to what they were at the start.
-- Chip number `0x6367`. Settings are written and read back; a restart keeps them.
+- Chip number `0x6367`. Settings are written and read back; a restart keeps them, and so does an update: the switch was
+  connected to its controller again 10 seconds after the start.
+- Forgetting it in UniFi: it is back at "waiting for adoption" by itself, without a restart.
+- The port lights go off and on by force through `0x1B08` and `0x1B0A`. **The power light does not**: it stayed on with
+  every light output of the chip forced off and on (`0x1B08` to `0x1B0D`), also with the unused ones enabled (`0x1B24`,
+  `0x1B25`). Netgear's firmware shows no sign of controlling it either. The chip's other pins were not tried.
 
 ## Seen on the real switch, with Netgear's firmware
 
