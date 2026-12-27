@@ -121,6 +121,10 @@ release with the image and its checksum:
 Reports from other switches are welcome, above all with the other bootloader. Please leave out serial number, MAC address
 and passwords.
 
+## Licence
+
+[MIT](LICENSE).
+
 ## Credits and trademarks
 
 This builds on the work of [RTLPlayground](https://github.com/RTLPlayground/firmware),
