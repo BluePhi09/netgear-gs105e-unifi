@@ -229,6 +229,7 @@ def tour():
     change(port_overrides=[])
     until("connected again", settled)
     print("failed:", failed or "nothing")
+    sys.exit(bool(failed))
 
 
 def soak():
@@ -250,7 +251,8 @@ while time.monotonic() < end:
             bad += 1
             print("page:", e, flush=True)
     time.sleep(0.3)
-print("page requests", n, "failed", bad, flush=True)"""
+print("page requests", n, "failed", bad, flush=True)
+raise SystemExit(bad > 0)"""
     run = subprocess.Popen(["docker", "exec", SWITCH, "python3", "-c", noise])
     api, start, last, killed = API().login(), time.monotonic(), None, False
     while run.poll() is None:
@@ -266,6 +268,7 @@ print("page requests", n, "failed", bad, flush=True)"""
             print(f"{now:.0f} s: state {last}", flush=True)
         time.sleep(3)
     print("starts, no answer, unreadable, nic restart:", *(log().count(x) for x in ("Loader start", "no answer", "unreadable", "nic restart")))
+    sys.exit(run.returncode)
 
 
 def down():

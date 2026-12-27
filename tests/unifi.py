@@ -51,6 +51,7 @@ SETTINGS = 0xF8000
 class Controller:
     def __init__(self):
         self.key, self.adopt, self.queue, self.informs, self.ivs, self.last = None, False, [], [], set(), b""
+        self.errors = []                 # what was wrong with packets; the test looks at the end
         self.clock = 1797813601677
         self.replay = None
         outer = self
@@ -75,8 +76,11 @@ class Controller:
         self.server.server_close()
 
     def inform(self, packet):
-        assert packet[:4] == b"TNBU" and packet[14:16] == b"\0\x09" and int.from_bytes(packet[36:40]) == len(packet) - 40
-        assert packet[16:32] not in self.ivs
+        if not (packet[:4] == b"TNBU" and packet[14:16] == b"\0\x09" and int.from_bytes(packet[36:40]) == len(packet) - 40):
+            self.errors.append(f"not an inform packet: {packet[:40].hex()}")
+            return 400, b""
+        if packet[16:32] in self.ivs:
+            self.errors.append(f"an IV for the second time: {packet[16:32].hex()}")
         self.ivs.add(packet[16:32])
         for key in (self.key, DEFAULT):
             if not key:
@@ -180,6 +184,21 @@ class Port:
         return None
 
 
+def ones_sum(data):
+    total = sum(struct.unpack(f">{len(data) // 2}H", data.ljust(len(data) + 1 & ~1, b"\0")))
+    while total >> 16:
+        total = (total & 0xFFFF) + (total >> 16)
+    return ~total & 0xFFFF
+
+
+def tcp(mac, to_mac, src, dst, segment):
+    """A frame with `segment`, a TCP header and what follows it, with the checksums put right."""
+    a, b = bytes(map(int, src.split("."))), bytes(map(int, dst.split(".")))
+    head = lambda check: struct.pack(">BBHHHBBH4s4s", 0x45, 0, 20 + len(segment), 1, 0, 64, 6, check, a, b)  # noqa: E731
+    segment = segment[:16] + ones_sum(a + b + struct.pack(">HH", 6, len(segment)) + segment[:16] + b"\0\0" + segment[18:]).to_bytes(2) + segment[18:]
+    return to_mac + mac + b"\x08\x00" + head(ones_sum(head(0))) + segment
+
+
 def udp(mac, to_mac, src, dst, sport, dport, data):
     head = lambda check: struct.pack(">BBHHHBBH4s4s", 0x45, 0, 28 + len(data), 1, 0, 64, 17, check, bytes(map(int, src.split("."))), bytes(map(int, dst.split("."))))  # noqa: E731
     total = sum(struct.unpack(">10H", head(0)))
@@ -260,6 +279,7 @@ class Adoption(unittest.TestCase):
     def setUp(self):
         self.c = Controller()
         self.addCleanup(self.c.close)
+        self.addCleanup(lambda: self.assertEqual(self.c.errors, []))
 
     def start(self, s):
         s.up()
@@ -521,7 +541,9 @@ switch.port.4.stormctrl.ucast=9000
             s.wait("back to the old one", seconds=300)
             c.until("the old address", lambda _, m: m["ip"] == "192.168.0.50" and m["cfgversion"] == "2" * 16, 90)
             c.queue.append(c.setparam("4" * 16, system_cfg=VLANS + "netconf.1.ip=0.0.0.0\n"))
-            c.until("DHCP again", lambda _, m: m["ip"] == "192.168.0.239" and m["cfgversion"] == "4" * 16)
+            c.until("DHCP again", lambda _, m: m["cfgversion"] == "4" * 16)
+            s.wait("dhcp: address", 2)                           # the emulator's server gives it the one it had
+            s.wait("the new network works", 2)
 
     def test_finds_the_controller_by_name(self):
         c = self.c
@@ -602,13 +624,79 @@ switch.port.4.stormctrl.ucast=9000
     def test_a_config_that_locks_it_out_is_undone(self):
         c = self.c
         for bad in ("switch.vlan.1.port.2.mode=exclude\n", "switch.port.2.status=disabled\n"):
-            with self.subTest(bad), Switch(flash()) as s:
-                c.key = None
-                self.adopt(s)
-                c.queue.append(c.setparam("e" * 16, system_cfg=VLANS + bad))
-                s.wait("back to the old one", seconds=300)
-                self.assertEqual(c.until("an inform", lambda _, m: True, 90)["cfgversion"], "1" * 16)
-                self.assertNotIn("the new network works", s.log())
+            with self.subTest(bad):
+                with Switch(flash()) as s:
+                    c.key = None
+                    c.ivs.clear()                                # another switch, fresh from the factory like the first
+                    self.adopt(s)
+                    c.queue.append(c.setparam("e" * 16, system_cfg=VLANS + bad))
+                    s.wait("network: VLANs 02")
+                    # While it is on trial, nothing is saved: a save would keep it for the next start
+                    self.assertEqual(s.http("POST", "/controller/192.168.0.10", headers={"X-GS105E": "1"})[0], 409)
+                    s.wait("back to the old one", seconds=300)
+                    self.assertEqual(c.until("an inform", lambda _, m: True, 90)["cfgversion"], "1" * 16)
+                    self.assertNotIn("the new network works", s.log())
+                    self.assertEqual(s.http("POST", "/controller/192.168.0.10", headers={"X-GS105E": "1"})[0], 200)
+                with Switch(s.flash) as s:
+                    self.assertEqual(c.until("an inform after a restart", lambda _, m: True, 90)["cfgversion"], "1" * 16)
+                    self.assertIn("network: VLANs 00", s.log())
+
+    def test_a_slow_request_gets_its_own_answer(self):
+        """While it trickles in, the switch reports to the controller, and writes that text with the same tools."""
+        c = self.c
+        with Switch(flash()) as s:
+            self.adopt(s)
+            with socket.create_connection(("192.168.0.239", 80), timeout=30) as page:
+                page.sendall(b"GET /status HTTP/1.0\r\n")
+                seen = len(c.informs)
+                for n in range(40):                  # a connection that says nothing for 10 seconds is closed
+                    time.sleep(1.5)
+                    page.sendall(f"X-{n}: wait\r\n".encode())
+                    if len(c.informs) > seen + 1:
+                        break
+                self.assertGreater(len(c.informs), seen + 1)
+                page.sendall(b"\r\n")
+                answer = b""
+                while chunk := page.recv(4096):
+                    answer += chunk
+            head, _, body = answer.partition(b"\r\n\r\n")
+            self.assertEqual(head.split(b"\r\n")[0], b"HTTP/1.0 200 OK")
+            self.assertEqual(json.loads(body)["mac"], "02:00:00:00:01:05")
+            self.assertNotIn(KEY, answer)
+
+    def test_tcp_options_that_lead_in_circles(self):
+        """An option 255 bytes long took the place in the header back to where it had been, for ever."""
+        a = Port(3)
+        self.addCleanup(a.s.close)
+        segment = struct.pack(">HHIIBBHHH", 5555, 80, 1, 0, 0xF0, 2, 1000, 0, 0x0303) + bytes([3, 255, 3, 254]) + bytes(36)
+        with Switch(flash()) as s:
+            s.up()
+            self.assertEqual(s.http("GET", "/status")[0], 200)
+            for _ in range(3):
+                a.raw(tcp(a.mac, bytes.fromhex("020000000105"), "192.168.0.77", "192.168.0.239", segment))
+                time.sleep(0.5)
+            time.sleep(12)                                       # the half-open connection it may have now
+            self.assertEqual(s.http("GET", "/status")[0], 200)
+
+    def test_a_new_management_vlan_means_a_new_address(self):
+        """The address came from the DHCP server of the network the switch has just left."""
+        c = self.c
+        os.environ["RTL51_NO_DHCP"] = "1"
+        self.addCleanup(os.environ.pop, "RTL51_NO_DHCP")
+        router = Router(3, "192.168.0.10")
+        self.addCleanup(router.s.close)
+        move = VLANS.replace("managementvlan=1", "managementvlan=30") + "switch.vlan.1.port.2.mode=exclude\nswitch.vlan.2.port.2.mode=untagged\nswitch.port.2.pvid=30\n"
+        with Switch(flash()) as s:
+            s.up()
+            c.until("pending", lambda default, m: default)
+            c.adopt = True
+            c.until("adoption", lambda default, m: not default)
+            asked = router.requests
+            c.queue.append(c.setparam("2" * 16, system_cfg=move))
+            s.wait("dhcp: address", 2)
+            self.assertGreater(router.requests, asked)
+            s.wait("the new network works")
+            c.until("an inform from there", lambda default, m: not default and m["cfgversion"] == "2" * 16)
 
     def test_the_bootloader_can_be_reached_whatever_is_set(self):
         """The page is asked for through port 1, which UniFi has switched off, and the switch lives in VLAN 30."""
