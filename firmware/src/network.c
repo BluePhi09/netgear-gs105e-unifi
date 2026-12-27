@@ -3,6 +3,7 @@
 #include "hw.h"
 #include "net.h"
 #include "network.h"
+#include "settings.h"
 #include "text.h"
 
 #define ALL_PORTS 0x1F
@@ -315,4 +316,12 @@ void network_apply(const __xdata network_t *n)
     put_text(", ports off ");
     put_hex(n->off);
     put_char('\n');
+}
+
+void network_leave(void)
+{
+    network_defaults(&settings.network);       // not saved
+    lights(LIGHTS_NORMAL);
+    network_apply(&settings.network);
+    visit_bootloader();
 }

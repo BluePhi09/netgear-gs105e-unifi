@@ -220,6 +220,7 @@ class Firmware(unittest.TestCase):
             self.assertEqual(s.http("POST", "/bootloader", headers={"X-GS105E": "1"})[0], 200)
             s.wait("loader start")
             s.wait("MAC:02.00.00.00.01.05")
+            self.assertIn("Loader warm start", s.log())
             page = s.http("GET", "/httpupg.cgi")[1]
             self.assertTrue(re.search(rb"httpupg\.cgi\?cmd=fw_upgrade", page))
             self.assertEqual(self.upload(s, NETGEAR)[0], 200)
@@ -228,6 +229,31 @@ class Firmware(unittest.TestCase):
         self.assertEqual(image.problems(s.flash), [])
         self.assertEqual(s.flash[:0x1002], DUMP[:0x1002])
 
+
+    def test_a_look_at_the_bootloader(self):
+        """Without an upload the way back is a restart, and nothing is lost."""
+        with Switch(flash()) as s:
+            s.up()
+            self.assertEqual(s.http("POST", "/controller/192.168.0.77", headers={"X-GS105E": "1"})[0], 200)
+            s.wait("guard: this start is good")
+            self.assertEqual(s.http("POST", "/bootloader", headers={"X-GS105E": "1"})[0], 200)
+            s.wait("MAC:02.00.00.00.01.05")
+            self.assertIn(b"Loader Mode", s.http("GET", "/login.cgi")[1])
+        self.assertEqual(image.problems(s.flash), [])
+        with Switch(s.flash) as s:                       # switched off and on
+            s.up()
+            self.assertEqual(json.loads(s.http("GET", "/status")[1])["controller"], "192.168.0.77")
+            self.assertEqual(s.http("POST", "/bootloader", headers={"X-GS105E": "1"})[0], 200)
+            s.wait("MAC:02.00.00.00.01.05")
+            self.assertEqual(s.http("POST", "/reboot.cgi", "", {"Content-Type": "application/x-www-form-urlencoded"})[0], 200)      # its own button
+            s.wait("dhcp: address", 2)
+            self.assertEqual(json.loads(s.http("GET", "/status")[1])["controller"], "192.168.0.77")
+            # And an update of this firmware keeps the settings
+            self.assertEqual(s.http("POST", "/bootloader", headers={"X-GS105E": "1"})[0], 200)
+            s.wait("MAC:02.00.00.00.01.05", 2)
+            self.assertEqual(self.upload(s, OURS)[0], 200)
+            s.wait("dhcp: address", 3, 120)
+            self.assertEqual(json.loads(s.http("GET", "/status")[1])["controller"], "192.168.0.77")
 
     def test_installing_it_through_the_bootloader(self):
         """From Netgear's firmware, with its bootloader told to stay, to ours."""

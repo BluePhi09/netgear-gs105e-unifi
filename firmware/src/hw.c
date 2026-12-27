@@ -211,6 +211,23 @@ void restart(void)
     for (;;) {}
 }
 
+// As Netgear's firmware enters its "loader mode". The bootloader looks for these four values when it starts, and stays if
+// they are there. A restart of the chip clears them, so this is a jump.
+void visit_bootloader(void)
+{
+    put_text("to the bootloader, until the next restart\n");
+    reg_write(0x172E, 0x5555);
+    reg_write(0x172F, 0x1234);
+    reg_write(0x1730, 0x5678);
+    reg_write(0x1731, 0xAAAA);
+    reg_write(0x1336, 0x0071);
+    __asm
+        clr _EA
+        mov _PSW, #0
+        ljmp 0x0000
+    __endasm;
+}
+
 void restart_to_bootloader(void)
 {
     flash_program_byte(FLASH_HEADER + 8, 0);      // the header checksum, whatever it is

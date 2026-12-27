@@ -610,6 +610,27 @@ switch.port.4.stormctrl.ucast=9000
                 self.assertEqual(c.until("an inform", lambda _, m: True, 90)["cfgversion"], "1" * 16)
                 self.assertNotIn("the new network works", s.log())
 
+    def test_the_bootloader_can_be_reached_whatever_is_set(self):
+        """The page is asked for through port 1, which UniFi has switched off, and the switch lives in VLAN 30."""
+        c = self.c
+        with tempfile.TemporaryDirectory() as d:
+            press = pathlib.Path(d) / "press"
+            os.environ["RTL51_PRESS"] = str(press)
+            self.addCleanup(os.environ.pop, "RTL51_PRESS")
+            with Switch(flash()) as s:
+                self.adopt(s)
+                config = VLANS + "switch.port.1.status=disabled\nswitch.port.4.isolation=enabled\nswitch.vlan.1.port.1.mode=exclude\n"
+                c.queue.append(c.setparam("2" * 16, system_cfg=config))
+                s.wait("the new network works")
+                press.write_text("1")
+                s.wait("to the bootloader", seconds=90)
+                s.wait("MAC:02.00.00.00.01.05")
+                press.unlink()
+                self.assertIn(b"Loader Mode", s.http("GET", "/login.cgi")[1])
+            with Switch(s.flash) as s:
+                said = c.until("the switch as it was", lambda default, m: not default and m["cfgversion"] == "2" * 16, 90)
+                self.assertFalse(said["port_table"][0]["enable"])
+
     def test_a_refused_config_is_tried_again(self):
         """Perhaps only the controller was away. With a firmware that waits seconds instead of minutes."""
         c = self.c

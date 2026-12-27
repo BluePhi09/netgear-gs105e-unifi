@@ -33,6 +33,7 @@ bool flash_program_byte(uint32_t at, uint8_t value);   // can only turn ones int
 bool flash_erase_sector(uint32_t at);                  // 4 KB
 
 void restart(void);
-void restart_to_bootloader(void);    // spoils this firmware's header, so the bootloader stays and offers an upload page
+void visit_bootloader(void);         // it offers its upload page until the next restart, which leads back here
+void restart_to_bootloader(void);    // for good: spoils this firmware's header, so the bootloader stays until an upload
 
 #endif

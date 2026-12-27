@@ -98,8 +98,7 @@ void button_poll(void)
         since = uptime;
     } else if (uptime - since > 15) {
         put_text("reset button: to the bootloader\n");
-        settings_defaults();
-        restart_to_bootloader();
+        network_leave();
     } else if (uptime - since > 5 && !button_long) {
         put_text("reset button: let go for the defaults\n");
         button_long = true;

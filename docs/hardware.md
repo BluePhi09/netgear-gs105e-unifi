@@ -17,6 +17,7 @@ firmware writes to the chip is only checked for the right value in the right reg
 | LLDP leaves by one port, without a VLAN tag | the chip's `0x8899` tag, as Linux uses it for this chip family | tcpdump at two ports |
 | LLDP packets reach the processor | `0x080E` | the topology in UniFi |
 | Error counters | names from Linux's driver for this chip family | rarely: they count damaged frames |
+| Coming back from the bootloader without an upload | the emulator; Netgear's firmware enters it the same way | the page's last button, then switch off and on |
 | The reset button | Netgear's firmware reads pin 1 | hold it for 5 seconds |
 
 ## First installation

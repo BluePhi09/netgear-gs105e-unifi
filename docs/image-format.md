@@ -43,4 +43,8 @@ Seen in the emulator with a changed text in Netgear's firmware:
 
 - Checksums right: it starts the firmware at `0x1000`.
 - Checksums wrong: it says `PayLoad Chksum Error` and serves a page for uploading firmware at 192.168.0.239.
+- `5555 1234 5678 AAAA` in the chip's registers `0x172E` to `0x1731`: it says `Loader warm start` and serves the same page.
+  Netgear's firmware writes them for "Enter Loader Mode", sets `0x1336` to `0x71`, and jumps to address 0; so does ours.
+  Nothing in the bootloader clears them. A chip restart does so in the emulator, and must on the real chip, or its own
+  restart after an upload would end in the bootloader again.
 - ESC on the serial line (38400 8N1) while it counts down is meant to lead to the same page. Not tried.

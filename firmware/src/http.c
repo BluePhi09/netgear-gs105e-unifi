@@ -38,7 +38,7 @@ static const __code char page[] =
     "async function post(w,h){$('m').textContent=await(await fetch(w,{method:'POST',headers:{'X-GS105E':'1',...h}})).text()}"
     "function ctl(){const a=prompt('IP address of the UniFi controller (0.0.0.0: find it by DHCP, else the gateway)',$('c').textContent);if(a)post('controller/'+a.trim())}"
     "function pw(){const a=prompt('New password for this page, 32 bytes at most (empty: none). The user name does not matter.');if(a!=null)post('password',{'X-Password':btoa(String.fromCharCode(...new TextEncoder().encode(a)))})}"
-    "async function go(w){if(!confirm(w=='restart'?'Restart the switch?':w=='defaults'?'Forget the UniFi controller, its settings and the password?':'This firmware stops working, and the switch waits for a firmware file at 192.168.0.239 or its DHCP address. Continue?'))return;"
+    "async function go(w){if(!confirm(w=='restart'?'Restart the switch?':w=='defaults'?'Forget the UniFi controller, its settings and the password?':'Go to the page for uploading firmware, at 192.168.0.239 or the DHCP address? To come back here without an upload, switch it off and on.'))return;"
     "post(w)}"
     "u();setInterval(u,3000)</script>";
 
@@ -226,5 +226,5 @@ void http_poll(void)
     if (!todo || (!tcp_idle() && uptime - todo_since < 3)) return;
     put_text("restart asked for\n");
     if (todo == 1) restart();
-    restart_to_bootloader();
+    network_leave();
 }

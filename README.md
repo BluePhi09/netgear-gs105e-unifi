@@ -24,13 +24,14 @@ controller says.
 ## The switch without a controller
 
 It looks for its controller at the address the DHCP server names (option 43), then under the name `unifi`, then at the
-gateway. The page at its own address sets another one. The page also shows the ports, restarts the switch, and leads back
-to Netgear's bootloader, where Netgear's firmware can be installed.
+gateway. The page at its own address sets another one. The page also shows the ports, restarts the switch, and leads
+to Netgear's bootloader, where an update or Netgear's own firmware can be uploaded. Without an upload, switching off and
+on leads back, with everything as it was.
 
 **The page has no password until you set one there.** It is sent, and kept in the switch, unencrypted.
 
 Holding the reset button until the lights come on, about 5 seconds, forgets everything: controller, VLANs, ports, address
-and password. Holding it for 15 seconds leads to Netgear's bootloader.
+and password. Holding it for 15 seconds leads to Netgear's bootloader and forgets nothing.
 
 ## Building
 
