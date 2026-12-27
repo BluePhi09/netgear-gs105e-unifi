@@ -1,5 +1,6 @@
-// UniFi OS asks everybody for devices every ten seconds (01 00 00 00): who asks is taken for a controller. A Network
-// application of its own does not ask, but answers our question (02 08) with 02 09 if it is set to be discoverable.
+// UniFi OS asks everybody for devices every ten seconds (01 00 00 00): who asks is taken for a controller. The Network
+// application on a UniFi console answers our question (02 08) with 02 09 if it is set to be discoverable; without UniFi OS
+// it neither asks nor answers.
 // Others ask as well, UniFi's phone app for one, so an address where no controller answers is left alone for a while.
 #include <string.h>
 #include "sfr.h"      // before net.h

@@ -27,8 +27,8 @@ controller says.
 
 It looks for its controller at the address the DHCP server names (option 43), then under the name `unifi`, then in its
 own network, then at the gateway. In its own network it takes who asks for UniFi devices on UDP port 10001, as UniFi OS
-Server does every ten seconds, and asks for a controller itself, which a Network application answers when it is set to be
-discoverable. The page at its own address sets another one. The page also shows the ports, restarts the switch, and leads
+Server does every ten seconds, and asks for a controller itself, which by its code a UniFi console answers when it is set
+to be discoverable. A Network application without UniFi OS does neither: it needs option 43, the name, or the page. The page at its own address sets another one. The page also shows the ports, restarts the switch, and leads
 to Netgear's bootloader, where an update or Netgear's own firmware can be uploaded. Without an upload, switching off and
 on leads back, with everything as it was. The bootloader takes over the switch's address, but answers only computers in
 the same network: it knows no way through a router.
