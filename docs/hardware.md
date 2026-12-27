@@ -72,6 +72,7 @@ A build with `EXTRA=-DPROBE` answers `GET /probe` with what it measured. On a sw
 - Chip number `0x6367`. Settings are written and read back; a restart keeps them, and so does an update: the switch was
   connected to its controller again 10 seconds after the start.
 - Forgetting it in UniFi: it is back at "waiting for adoption" by itself, without a restart.
+- Locate from UniFi blinks the port lights, also when they are switched off.
 - The port lights go off and on by force through `0x1B08` and `0x1B0A`. **The power light does not**: it stayed on with
   every light output of the chip forced off and on (`0x1B08` to `0x1B0D`), also with the unused ones enabled (`0x1B24`,
   `0x1B25`). Netgear's firmware shows no sign of controlling it either. The chip's other pins were not tried.

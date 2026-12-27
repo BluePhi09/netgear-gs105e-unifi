@@ -12,7 +12,9 @@ This can brick your switch. There is no warranty of any kind.
 - Up to 32 networks; native and tagged VLANs for each port; management VLAN
 - Port off, speed and duplex, flow control, isolation, egress limit, storm control, one mirror port
 - Traffic, errors, link state, and the devices at each port (up to 64, 16 of them at the uplink)
-- DHCP or a fixed address, name, port lights off (the power light stays on), locate, restart, forget; LLDP in both directions
+- DHCP or a fixed address, name, locate, restart, forget; LLDP in both directions
+- Port lights off; they still come on for locate, and for 20 seconds when something is plugged in. The power light
+  cannot be switched off
 - A config that cuts the switch off from its controller is undone after 150 seconds
 - A small web page with port state, controller address, password, and a way back to Netgear's firmware
 

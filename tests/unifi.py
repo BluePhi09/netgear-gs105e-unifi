@@ -501,6 +501,32 @@ switch.port.4.stormctrl.ucast=9000
             r = trace.registers()
             self.assertEqual((r[0x1B08], r[0x1B0A]), (0x2AA, 0x2AA))
 
+            # Locate while they are off, and off again soon after
+            c.clock += 1000                  # `dark` is from there
+            uptime = lambda: json.loads(s.http("GET", "/status")[1])["uptime"]  # noqa: E731
+            c.queue.append(c.message("cmd", cmd="set-locate"))
+            c.until("locate in the dark", lambda _, m: m["locating"])
+            time.sleep(1)
+            self.assertIn(0x3FF, [v for a, v in trace.writes() if a == 0x1B08][-4:])
+            c.queue.append(c.message("cmd", cmd="unset-locate"))
+            c.until("no locate", lambda _, m: not m["locating"])
+            told, after = c.informs[-2][1]["uptime"], c.informs[-1][1]["uptime"]
+            self.assertLess(after - told, 22)            # it does not wait the usual 28 seconds after a command
+            self.assertEqual(trace.registers()[0x1B08], 0x2AA)
+
+            # Something is plugged in: they show for 20 seconds
+            for version, config in (("3", "switch.port.5.status=disabled\n"), ("4", "")):
+                off = c.setparam(version * 16, system_cfg=VLANS_PLAIN + config)
+                off["mgmt_cfg"] = off["mgmt_cfg"].replace("led_enabled=true", "led_enabled=false")
+                c.queue.append(off)
+                c.until("port 5", lambda _, m: m["cfgversion"] == version * 16 and m["port_table"][4]["up"] == (version == "4"))
+                self.assertEqual(trace.registers()[0x1B08], 0 if version == "4" else 0x2AA)
+            began = uptime()
+            while trace.registers()[0x1B08] != 0x2AA:
+                self.assertLess(uptime() - began, 25)
+                time.sleep(0.3)
+            self.assertGreater(uptime() - began, 8)
+
     def test_neighbors(self):
         c = self.c
         a, b, d = ports = [Port(n) for n in (3, 4, 5)]

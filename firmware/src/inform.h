@@ -7,6 +7,7 @@
 enum { INFORM_NOTHING, INFORM_FAILED, INFORM_PENDING, INFORM_CONNECTED, INFORM_REFUSED };
 extern __xdata uint8_t inform_result;
 void inform_poll(void);
+void lights_poll(void);
 void inform_controller(__xdata uint8_t *ip);     // the address in use
 void inform_soon(void);
 

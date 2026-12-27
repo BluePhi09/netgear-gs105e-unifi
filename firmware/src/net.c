@@ -5,6 +5,7 @@
 #include "dns.h"
 #include "guard.h"
 #include "hw.h"
+#include "inform.h"
 #include "neighbors.h"
 #include "net.h"
 #include "settings.h"
@@ -571,6 +572,7 @@ void net_poll(void)
     dns_poll();
     discover_poll();
     lldp_poll();
+    lights_poll();                           // here, so blinking goes on while a packet is encrypted
     if (dhcp_state != DHCP_NOT && uptime >= dhcp_next) dhcp_ask();
     if (all(my_ip, 0, 4) && uptime - dhcp_since >= FALLBACK_AFTER && dhcp_state == DHCP_LOOKING) {
         uint8_t i;

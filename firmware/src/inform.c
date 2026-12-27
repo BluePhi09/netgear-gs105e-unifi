@@ -346,6 +346,7 @@ static void obey(void)
     if (interval) {
         uint8_t seconds = 0;
         while (*interval >= '0' && *interval <= '9' && seconds < 12) seconds = seconds * 10 + (*interval++ - '0');
+        if (locating) seconds = 5;       // somebody is about to switch it off again
         if (seconds >= 5) next = uptime + seconds;
     }
     type = string(type);
@@ -422,6 +423,7 @@ static void obey(void)
         command = string(command);
         if (is(command, "set-locate")) locating = true;
         if (is(command, "unset-locate")) locating = false;
+        next = uptime + 1;               // there may be more
     }                                    // an "upgrade" would be Ubiquiti's firmware: not for this switch
 }
 
@@ -475,9 +477,29 @@ static void hear(void)
     obey();
 }
 
+// Lights that are switched off come back for a while when something is plugged in.
+#define SHOW (20 * TICKS_PER_SECOND / 8)
+
+void lights_poll(void)
+{
+    static __xdata uint8_t links, last, show, p, up;
+    static __xdata link_t link;
+    if ((uint8_t)ticks >> 3 != last) {   // every 8 ticks
+        last = (uint8_t)ticks >> 3;
+        if (show) show--;
+        up = 0;
+        for (p = 0; p < PORTS; p++) {
+            port_link(p, &link);
+            if (link.up) up |= 1 << p;
+        }
+        if (up & ~links) show = SHOW;
+        links = up;
+    }
+    lights(button_long ? LIGHTS_ON : locating ? (ticks & 32 ? LIGHTS_ON : LIGHTS_OFF) : settings.dark && !show ? LIGHTS_OFF : LIGHTS_NORMAL);
+}
+
 void inform_poll(void)
 {
-    lights(button_long ? LIGHTS_ON : locating ? (ticks & 32 ? LIGHTS_ON : LIGHTS_OFF) : settings.dark ? LIGHTS_OFF : LIGHTS_NORMAL);
     if (trial && !busy && uptime >= trial_ends) {
         put_text("inform: no controller through the new network, back to the old one\n");
         trial = false;
@@ -490,7 +512,7 @@ void inform_poll(void)
     if (busy) {
         if (client_state < CLIENT_DONE) return;
         busy = false;
-        next = uptime + (trial ? 5 : settings.adopted ? 28 : 10);
+        next = uptime + (trial || locating ? 5 : settings.adopted ? 28 : 10);
         if (client_state == CLIENT_DONE) hear();
         else result(INFORM_FAILED);
         client_state = CLIENT_IDLE;
