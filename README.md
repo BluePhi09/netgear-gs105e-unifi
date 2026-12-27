@@ -28,13 +28,14 @@ on the kind whose version ends in `-VB` (`V1.4.0.5-VB`). On a chip it does not k
 
 ## Installing
 
-There is no ready-made image; [build it](#building) first.
+Get the image, `gs105e-unifi-<version>.bin`, from the
+[releases](https://github.com/adi961/netgear-gs105e-unifi/releases), or [build it](#building) yourself.
 
 1. Download Netgear's own firmware 1.6.0.25 and save a backup of your settings, so you can go back.
 2. Connect one computer and nothing else, in the same network as the switch.
 3. In Netgear's page: *Firmware* → *Enter Loader Mode*. The bootloader's page appears at the same address. It is reachable
    only from the same network, not through a router.
-4. Upload `firmware/build/gs105e-unifi.bin`.
+4. Upload the image.
 5. The switch asks for an address by DHCP. Without a DHCP server it is at `192.168.0.239`.
 
 Read [docs/hardware.md](docs/hardware.md#first-installation) before you start: it lists the ways back if something fails.
@@ -95,6 +96,11 @@ These also need three files in `vendor/` that are Netgear's and therefore not in
 - `GS105Ev2_V1.6.0.25.bin`, from Netgear's download page
 - `GS105Ev2_loader_V1.4.0.5-VB.bin`, from Netgear's 1.5.0.4 download
 - `fullflash.bin`, the flash dump in [libc0607/Realtek_switch_hacking](https://github.com/libc0607/Realtek_switch_hacking)
+
+Every push is built on GitHub, without the tests, which need Netgear's files. A tag that begins with `v` becomes a
+release with the image and its checksum:
+
+    git tag v1.0.0 && git push origin v1.0.0
 
 ## How it is put together
 

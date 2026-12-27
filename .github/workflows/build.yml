@@ -1,0 +1,71 @@
+# Builds the firmware. A tag that begins with v, such as v1.0.0, also becomes a release with the image attached.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RTLPLAYGROUND: dd71e89168840d1d68ccc6427f1a644bda70db0f      # its sdcc/ builds the compiler
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: sdcc
+        with:
+          path: toolchain
+          key: sdcc-${{ runner.os }}-24.04-${{ env.RTLPLAYGROUND }}
+
+      - name: Build SDCC
+        if: steps.sdcc.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bison flex libboost-dev zlib1g-dev texinfo
+          git init -q "$RUNNER_TEMP/rtlplayground"
+          cd "$RUNNER_TEMP/rtlplayground"
+          git fetch -q --depth 1 https://github.com/RTLPlayground/firmware.git "$RTLPLAYGROUND"
+          git checkout -q FETCH_HEAD
+          sdcc/build.sh "$GITHUB_WORKSPACE/toolchain"
+
+      - name: Build the firmware
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version=$GITHUB_REF_NAME; else version=$(git rev-parse --short=7 HEAD); fi
+          make -C firmware VERSION="$version"
+          python3 tools/image.py check firmware/build/gs105e-unifi.bin
+          mkdir dist
+          cp firmware/build/gs105e-unifi.bin "dist/gs105e-unifi-$version.bin"
+          cd dist
+          sha256sum -- *.bin | tee SHA256SUMS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: firmware
+          path: dist
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Make the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name firmware --dir dist
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            --title "$GITHUB_REF_NAME"
