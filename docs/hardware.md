@@ -20,15 +20,43 @@ firmware writes to the chip is only checked for the right value in the right reg
 | Coming back from the bootloader without an upload | the emulator; Netgear's firmware enters it the same way | the page's last button, then switch off and on |
 | The reset button | Netgear's firmware reads pin 1 | hold it for 5 seconds |
 
+## Two kinds of GS105Ev2
+
+Netgear's page shows the bootloader version; one that ends in `-VB` is the second kind. The two have different
+bootloaders, and Netgear's firmware tells them apart by the chip's number in register `0x1300`: it sets up `0x6367`,
+`0x0276` and `0x0597` in one way, and everything else in another. This firmware does it the first way only, and goes back
+to the bootloader on any other number. The switch it was written for says `V1.4.0.5-VB`.
+
+Both bootloaders take their address for the upload page from the registers `0x1723` to `0x1728` when the firmware hands
+over to them: IP, netmask, gateway. The `-VB` one has no other source then, and sits at 0.0.0.0 without them. Started
+with a spoiled header or by ESC instead, both say `Get information IP and MAC form flash` and are at 192.168.0.239 in the
+emulator, with a DHCP server or without. Which address the real switch's flash gives them is not known: try the one it
+had under Netgear's firmware, then 192.168.0.239.
+
 ## First installation
 
-1. Keep a copy of the switch's own flash if it can be read, and Netgear's 1.6.0.25 image at hand.
-2. Connect one computer and nothing else. Install through Netgear's own page.
-3. Look at link, ping and page. If there is no network at all, two ways lead back to the bootloader's upload page, at
-   192.168.0.239 or the address DHCP gives it: hold the reset button for 15 seconds, or switch it off and on six times.
-   The second one works until this version has once had a connection; after that only starts that fail within 20 seconds
-   count.
-4. If neither the page nor the bootloader answers, only a serial adapter (3.3 V, 38400 baud) or a flash programmer helps.
-5. Then adopt it, and only then connect the rest.
+1. Connect a serial adapter first (3.3 V, 38400 8N1, only ground, RX and TX), and see the bootloader's text when the
+   switch is plugged in. ESC in its first second must stop it at `loader start`. That is the way in when all else fails,
+   so it is tried before anything is changed.
+2. Keep Netgear's 1.6.0.25 image at hand, and a backup of its settings.
+3. Connect one computer and nothing else, in the same network as the switch. In Netgear's page: Firmware, Enter Loader
+   Mode. The bootloader keeps the address and shows its own page there, which takes the image without a login.
+4. Look at the serial text, link, ping and page. If there is no network at all, three ways lead back to the bootloader's
+   upload page:
+   - hold the reset button for 15 seconds: at the address the switch had, else 192.168.0.239
+   - switch it off and on five times, so the sixth start finds five that failed. A start fails when it ends within 20
+     seconds, or when this build has never had a connection. The address is the one from the flash, see above.
+   - ESC on the serial line, with the same address.
+5. If neither the page nor the bootloader answers, only a flash programmer helps.
+6. Then adopt it, and only then connect the rest.
 
-The bootloader itself is never written: `flash_program_byte()` and `flash_erase_sector()` refuse its addresses.
+The firmware writes only what is its own: `flash_program_byte()` and `flash_erase_sector()` refuse everything but its
+settings, its start log and the checksum in its header. The tests look at the whole flash after every run.
+
+## Seen on the real switch, with Netgear's firmware
+
+- Enter Loader Mode: the bootloader answered at the switch's address from the same network, and not through a router.
+- Its page took Netgear's 1.6.0.25 as `POST /httpupg.cgi?cmd=fw_upgrade`, a form with the file as `fileField`, the same
+  request the tests send. 26 seconds later the new firmware ran.
+- The serial number is in the flash behind the MAC address, at `0xFC006`, up to 21 characters: Netgear's firmware reads
+  it there, and its page showed the one on the label.

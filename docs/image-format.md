@@ -33,7 +33,7 @@ There is no signature. `tools/image.py check` verifies both checksums.
 | `0x01002` to `0x03fff` | firmware, common part. **It begins two bytes into a sector that also holds the bootloader's last two bytes** |
 | `0x04000` to `0x1bfff` | bootloader, banks 1 and 2 |
 | `0x1c000` | firmware, from bank 3 on |
-| `0xfc000` | MAC address |
+| `0xfc000` | MAC address, and from `0xfc006` the serial number as text |
 
 Code address `0x4000` to `0xffff` shows bank *b* (register `0x96`) from flash `0x4000 + (b - 1) * 0xc000`.
 
@@ -47,4 +47,7 @@ Seen in the emulator with a changed text in Netgear's firmware:
   Netgear's firmware writes them for "Enter Loader Mode", sets `0x1336` to `0x71`, and jumps to address 0; so does ours.
   Nothing in the bootloader clears them. A chip restart does so in the emulator, and must on the real chip, or its own
   restart after an upload would end in the bootloader again.
-- ESC on the serial line (38400 8N1) while it counts down is meant to lead to the same page. Not tried.
+  It takes IP address, netmask and gateway from `0x1723` to `0x1728`, two bytes in each.
+- ESC on the serial line (38400 8N1) while it counts down leads to the same page. Tried in the emulator only.
+- Its timer interrupt calls code address `0x100B` unless bit 0 of its byte `0x20` is set, which looks like "I am serving
+  my page": Netgear's firmware has its own timer routine there, ours a lone `ret`. `tools/image.py` refuses to build an image without it.

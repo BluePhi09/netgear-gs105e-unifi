@@ -26,12 +26,21 @@ controller says.
 It looks for its controller at the address the DHCP server names (option 43), then under the name `unifi`, then at the
 gateway. The page at its own address sets another one. The page also shows the ports, restarts the switch, and leads
 to Netgear's bootloader, where an update or Netgear's own firmware can be uploaded. Without an upload, switching off and
-on leads back, with everything as it was.
+on leads back, with everything as it was. The bootloader takes over the switch's address, but answers only computers in
+the same network: it knows no way through a router.
 
-**The page has no password until you set one there.** It is sent, and kept in the switch, unencrypted.
+**The password is the last six characters of the serial number on the label**, with any user name, until you set
+another on the page. It is sent, and kept in the switch, unencrypted. The switch never sends the serial number anywhere.
+A switch that has none in its flash asks for no password.
 
-Holding the reset button until the lights come on, about 5 seconds, forgets everything: controller, VLANs, ports, address
-and password. Holding it for 15 seconds leads to Netgear's bootloader and forgets nothing.
+To change anything, open the page by the switch's IP address. Under a name it only shows: a name can belong to somebody
+else who has pointed it at your switch.
+
+The reset button:
+
+- held until all lights come on, 5 seconds, and let go before 15: forgets everything, controller, VLANs, ports, address
+  and password
+- held for 15 seconds: leads to Netgear's bootloader and forgets nothing
 
 ## Building
 
@@ -42,4 +51,6 @@ and password. Holding it for 15 seconds leads to Netgear's bootloader and forget
     python3 tests/lab.py up         a real controller in Docker, with the emulated switch
 
 `toolchain/bin/sdcc` is SDCC 4.6.0 with the patches in RTLPlayground's `sdcc/` directory; plain 4.6.0 was not tried. And
-`vendor/` needs `GS105Ev2_V1.6.0.25.bin` and a flash dump, `fullflash.bin`; neither is in the repository.
+`vendor/` needs three files that are not in the repository: Netgear's `GS105Ev2_V1.6.0.25.bin`, a flash dump
+`fullflash.bin`, and `GS105Ev2_loader_V1.4.0.5-VB.bin` from Netgear's 1.5.0.4 download. The tests run behind both
+bootloaders: the dump's, and that one.
