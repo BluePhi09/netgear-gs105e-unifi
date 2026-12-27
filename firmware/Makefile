@@ -63,9 +63,6 @@ clean:
 	rm -rf $(B)
 
 test: $(B)/gs105e-unifi.bin
-	python3 $(ROOT)/tests/crypto.py
-	python3 $(ROOT)/tests/emulator.py
-	GS105E_LOADER=$(ROOT)/vendor/GS105Ev2_loader_V1.4.0.5-VB.bin python3 $(ROOT)/tests/emulator.py    # behind the other bootloader
-	python3 $(ROOT)/tests/unifi.py
+	python3 $(ROOT)/tests/all.py
 
 .PHONY: all clean emulate test FORCE

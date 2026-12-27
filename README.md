@@ -43,7 +43,8 @@ Get the image, `gs105e-unifi-<version>.bin`, from the
 Read [docs/hardware.md](docs/hardware.md#first-installation) before you start: it lists the ways back if something fails.
 
 **Updating** and **going back to Netgear's firmware** work the same way: the button *Install other firmware* on the
-switch's page leads to the bootloader. Without an upload, switching off and on leads back to where you were.
+switch's page leads to the bootloader. Without an upload, switching off and on leads back to where you were. An update
+keeps the adoption and all settings.
 
 ## Adoption
 
@@ -70,7 +71,9 @@ first. Rename it in the device's settings in UniFi, to *Netgear GS105Ev2* for ex
 
 **The user name is `root`, and the password is the last six characters of the serial number on the label**, until you set
 another password.
-A switch without a serial number in its flash asks for no password.
+
+Some switches have no serial number stored in them, only on the label: the page then says that no password is set, and
+lets everybody in. Set one there.
 
 The page has no HTTPS: the password is sent, and kept in the switch, unencrypted. Keep the switch in a network you trust.
 To change anything, open the page by the switch's IP address, not by a name.
@@ -98,7 +101,7 @@ For the emulator and the tests you also need Go and Python's `cryptography`:
 
     emulator/setup.sh               builds the emulator
     make -C firmware emulate        runs the firmware on http://127.0.0.1:8080
-    make -C firmware test           all tests, about 15 minutes
+    make -C firmware test           all tests, 6 minutes with 20 processors
     python3 tests/lab.py up         a real controller in Docker, with the emulated switch
 
 These also need three files in `vendor/` that are Netgear's and therefore not in this repository:

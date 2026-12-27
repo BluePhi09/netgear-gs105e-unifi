@@ -43,8 +43,11 @@ all but one do not depend on the other side, so they are made beforehand:
 
 `python3 tests/crypto.py speed` counts them. **These are estimates.** The emulator counts the processor's cycles as if
 every byte of code came at once; the real chip fetches code in its banks from the flash, and how much that costs was not
-measured. The arithmetic that takes most of the time is in the common code, which the chip runs from memory. A controller
+measured by itself. The arithmetic that takes most of the time is in the common code, which the chip runs from memory. A controller
 waits for about 30 seconds.
+
+On a real switch the first announcement came about 60 seconds after the start, and `openssl s_client` had its connection
+after 10 seconds, twice in a row. So it is somewhat slower than the estimate, and fast enough.
 
 In between, the switch looks at the network about every 12 ms, so the page, DHCP and ping go on. An inform and a
 connection can overlap: the memory for TLS lies behind the part of the inform's buffer that is needed before an adoption.

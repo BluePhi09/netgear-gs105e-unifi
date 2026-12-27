@@ -19,8 +19,6 @@ firmware writes to the chip is only checked for the right value in the right reg
 | Error counters | names from Linux's driver for this chip family | rarely: they count damaged frames |
 | Coming back from the bootloader without an upload | the emulator; Netgear's firmware enters it the same way | the page's last button, then switch off and on |
 | The reset button | Netgear's firmware reads pin 1 | hold it for 5 seconds |
-| Code in bank 4 | Netgear's firmware has more banks than one, too | the page: its text is there |
-| How long a controller waits for the TLS handshake | cycles counted in the emulator, [adoption.md](adoption.md) | `openssl s_client -connect <switch>:22`, before it is adopted |
 | Random numbers from when packets come | the timer; the emulator's says nothing about the real one | not at all |
 
 ## Two kinds of GS105Ev2
@@ -75,6 +73,10 @@ A build with `EXTRA=-DPROBE` answers `GET /probe` with what it measured. On a sw
 - Chip number `0x6367`. Settings are written and read back; a restart keeps them, and so does an update: the switch was
   connected to its controller again 10 seconds after the start.
 - Forgetting it in UniFi: it is back at "waiting for adoption" by itself, without a restart.
+- It announces itself every ten seconds, first about 60 seconds after the start. A TLS connection to port 22 takes 10
+  seconds. After *Adopt* in UniFi OS Server it was connected, had closed port 22 and announced itself no more. Which of
+  the two ways that adoption took was not seen.
+- Restart from UniFi: it is connected again by itself, still adopted.
 - Locate from UniFi blinks the port lights, also when they are switched off.
 - The port lights go off and on by force through `0x1B08` and `0x1B0A`. **The power light does not**: it stayed on with
   every light output of the chip forced off and on (`0x1B08` to `0x1B0D`), also with the unused ones enabled (`0x1B24`,
@@ -86,4 +88,5 @@ A build with `EXTRA=-DPROBE` answers `GET /probe` with what it measured. On a sw
 - Its page took Netgear's 1.6.0.25 as `POST /httpupg.cgi?cmd=fw_upgrade`, a form with the file as `fileField`, the same
   request the tests send. 26 seconds later the new firmware ran.
 - The serial number is in the flash behind the MAC address, at `0xFC006`, up to 21 characters: Netgear's firmware reads
-  it there, and its page showed the one on the label.
+  it there, and its page showed the one on the label. Not every switch has one: in the dump in `vendor/`, from a switch with
+  1 MB, there is a MAC address and nothing behind it.
