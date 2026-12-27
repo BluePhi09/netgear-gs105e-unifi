@@ -3,9 +3,9 @@
 Replacement firmware that turns a **Netgear GS105Ev2** into a switch your **UniFi** controller adopts and manages like a
 USW Flex Mini. No bridge, no container, no cloud: the switch speaks UniFi's protocol itself.
 
-## Use at your own risk
-
-This can brick your switch. There is no warranty of any kind.
+> [!WARNING]
+> **Use at your own risk.** This firmware comes without any warranty. No responsibility is taken for any damage to
+> devices, networks or data.
 
 ## Features
 
