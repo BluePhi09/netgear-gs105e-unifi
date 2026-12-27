@@ -31,6 +31,7 @@ OURS = (BUILD / "gs105e-unifi.bin").read_bytes()
 MAC = bytes.fromhex("020000000105")
 BOOTLOG = 0xFA000
 SERIAL = 0xFC006
+LABEL = "A56789"                         # the end of the serial number that flash() gives a switch
 if "GS105E_LOADER" in os.environ:        # a flash image from 0 on, with nothing where the firmware's common code goes
     loader = pathlib.Path(os.environ["GS105E_LOADER"]).read_bytes().ljust(0x1C000, b"\xff")
     DUMP = loader[:0x1002] + DUMP[0x1002:0x4000] + loader[0x4000:0x1C000] + DUMP[0x1C000:]
@@ -43,6 +44,7 @@ class Switch:
 
     def __init__(self, flash):
         self.flash = bytes(flash)
+        self.word = LABEL                # the password that requests have when they bring none, or None
         self.own = True                  # only this firmware writes; False once the bootloader or Netgear's firmware may
 
     def __enter__(self):
@@ -94,6 +96,8 @@ class Switch:
             time.sleep(0.1)
 
     def http(self, method, path, body=None, headers=None, timeout=20):
+        if self.word:
+            headers = {**login(self.word), **(headers or {})}
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         try:
             c.request(method, path, body, headers or {})
@@ -107,8 +111,10 @@ class Switch:
         return self
 
 
-def flash(update=OURS):
-    return image.to_flash(update, DUMP, MAC)
+def flash(update=OURS, serial=b"3MX1234" + LABEL.encode()):
+    f = bytearray(image.to_flash(update, DUMP, MAC))
+    f[SERIAL:SERIAL + 21] = serial.ljust(21, b"\xff")
+    return bytes(f)
 
 
 def login(word, user="root"):
@@ -129,7 +135,7 @@ class Firmware(unittest.TestCase):
             got = json.loads(body)
             self.assertEqual((got["mac"], got["ip"], got["dhcp"], len(got["ports"])), ("02:00:00:00:01:05", "192.168.0.239", True, 5))
             self.assertEqual((got["ports"][0]["up"], got["ports"][0]["speed"], got["ports"][1]["up"]), (True, 1000, False))
-            self.assertEqual(got["serial"], "")
+            self.assertEqual(got["serial"], "3MX1234A56789")
             self.assertIn("gs105e-unifi " + got["version"], s.log())
             for _ in range(20):
                 self.assertEqual(s.http("GET", "/status")[0], 200)
@@ -177,9 +183,15 @@ class Firmware(unittest.TestCase):
             self.assertEqual(s.http("GET", "/status")[0], 200)
 
     def test_password(self):
+        """Without a serial number there is no password at first, and nothing but setting one is possible."""
         long = "ä:" * 10 + "+/"                                       # 32 bytes
-        with Switch(flash()) as s:
+        with Switch(flash(serial=b"")) as s:
+            s.word = None
             s.up()
+            self.assertEqual(s.http("GET", "/")[0], 200)
+            for path in ("/restart", "/bootloader", "/defaults", "/controller/192.168.0.77"):
+                self.assertEqual(s.http("POST", path, headers={"X-GS105E": "1"}), (403, b"Set a password first."))
+            self.assertEqual(change(s, ""), 400)
             self.assertFalse(json.loads(s.http("GET", "/status")[1])["password"])
             self.assertEqual(s.http("POST", "/password")[0], 403)
             self.assertEqual(change(s, "x" * 33), 400)
@@ -203,18 +215,18 @@ class Firmware(unittest.TestCase):
             self.assertEqual(s.http("GET", "/status")[0], 401)
             got = json.loads(s.http("GET", "/status", headers=login(long))[1])
             self.assertTrue(got["password"])
-            self.assertEqual(change(s, "", **login(long)), 200)
-            self.assertEqual(s.http("GET", "/status")[0], 200)
-            self.assertEqual(change(s, "again"), 200)
+            self.assertEqual(change(s, "", **login(long)), 400)
+            self.assertEqual(s.http("GET", "/status")[0], 401)
+            self.assertEqual(change(s, "again", **login(long)), 200)
             self.assertEqual(s.http("POST", "/defaults", headers={"X-GS105E": "1", **login("again")})[0], 200)
             s.wait("dhcp: address", 3)
-            self.assertEqual(s.http("GET", "/status")[0], 200)
+            self.assertFalse(json.loads(s.http("GET", "/status")[1])["password"])
+            self.assertEqual(s.http("POST", "/restart", headers={"X-GS105E": "1"})[0], 403)
 
     def test_password_on_the_label(self):
         """With a serial number in the flash, where Netgear keeps it, its last six characters are the password."""
-        f = bytearray(flash())
-        f[SERIAL:SERIAL + 14] = b"3MX1234A56789\0"
-        with Switch(f) as s:
+        with Switch(flash(serial=b"3MX1234A56789\0")) as s:
+            s.word = None
             s.up()
             for path in ("/", "/status"):
                 self.assertEqual(s.http("GET", path)[0], 401)

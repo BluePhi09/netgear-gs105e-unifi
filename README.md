@@ -72,8 +72,9 @@ first. Rename it in the device's settings in UniFi, to *Netgear GS105Ev2* for ex
 **The user name is `root`, and the password is the last six characters of the serial number on the label**, until you set
 another password.
 
-Some switches have no serial number stored in them, only on the label: the page then says that no password is set, and
-lets everybody in. Set one there.
+Some switches have no serial number stored in them, only on the label: the page then asks you to set a
+password, and allows nothing else before that. Do so at once, because whoever comes first sets it. Holding the reset button
+for 5 seconds clears it.
 
 The page has no HTTPS: the password is sent, and kept in the switch, unencrypted. Keep the switch in a network you trust.
 To change anything, open the page by the switch's IP address, not by a name.

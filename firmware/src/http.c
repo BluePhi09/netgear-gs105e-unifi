@@ -16,7 +16,7 @@
 // The POSTs need the header "X-GS105E: 1", which a page of another site cannot send, and a Host that is an IP address, which
 // a name that such a site points at the switch is not. Everything needs the password, as basic authentication for the
 // user root. Until one is set it is the last six characters of the serial number on the label; a switch that has no
-// serial number in its flash asks for none.
+// serial number in its flash lets everybody look, and set a password, but do nothing else before that.
 
 #ifdef PROBE
 void probe_out(void);
@@ -179,6 +179,10 @@ static void set_password(void)
         out_text("HTTP/1.0 400 Bad Request\r\n\r\nThat is too long.");
         return;
     }
+    if (!given[0] && !label[0]) {
+        out_text("HTTP/1.0 400 Bad Request\r\n\r\nThis switch needs a password.");
+        return;
+    }
     memset(settings.password, 0, PASSWORD);
     strcpy((char *)settings.password, (const char *)given);
     saved();
@@ -191,6 +195,7 @@ static bool trusted(void)
     const __xdata uint8_t *host = has("\nhost: ");
     if (!has("\nx-gs105e: 1")) out_text("HTTP/1.0 403 Forbidden\r\n\r\nheader missing");
     else if (!host || !parse_ip(host, ip)) out_text("HTTP/1.0 403 Forbidden\r\n\r\nOpen this page by the switch's IP address, not by a name.");
+    else if (!password()[0] && !starts(request, "POST /password ")) out_text("HTTP/1.0 403 Forbidden\r\n\r\nSet a password first.");
     else return true;
     return false;
 }
