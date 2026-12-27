@@ -35,7 +35,7 @@ had under Netgear's firmware, then 192.168.0.239.
 
 ## First installation
 
-1. Connect a serial adapter first (3.3 V, 38400 8N1, only ground, RX and TX), and see the bootloader's text when the
+1. Connect a serial adapter first (3.3 V, 57600 8N1, only ground, RX and TX), and see the bootloader's text when the
    switch is plugged in. ESC in its first second must stop it at `loader start`. That is the way in when all else fails,
    so it is tried before anything is changed.
 2. Keep Netgear's 1.6.0.25 image at hand, and a backup of its settings.
@@ -52,6 +52,19 @@ had under Netgear's firmware, then 192.168.0.239.
 
 The firmware writes only what is its own: `flash_program_byte()` and `flash_erase_sector()` refuse everything but its
 settings, its start log and the checksum in its header. The tests look at the whole flash after every run.
+
+## Seen on the real switch, with this firmware
+
+A build with `EXTRA=-DPROBE` answers `GET /probe` with what it measured. On a switch marked VB:
+
+- The flash has 2 MB. MAC address and serial number are at `0x1FC000`, and `0xFC000` is empty. A flash of 1 MB, like the
+  one the dump in `vendor/` came from, shows the same sector at both addresses.
+- `TF0 = 0` does not clear timer 0's overflow flag; the emulator clears it. Time is kept by the timer's high byte.
+- Register `0x1336` reads `0x0041`: the clock is 62.5 MHz, and the timer counts a twelfth of it, as in the emulator.
+- Timer 2's reload value is `0xFFDF`, and a byte on the serial line takes 870 counts of timer 0. That is 57600 baud, not
+  the 38400 often named for this bootloader. No adapter was connected to see it.
+- The page's "Install other firmware" leads to the bootloader at the switch's own address, and an upload there works.
+- Chip number `0x6367`. Settings are written and read back; a restart keeps them.
 
 ## Seen on the real switch, with Netgear's firmware
 
