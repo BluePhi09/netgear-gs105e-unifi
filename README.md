@@ -3,22 +3,9 @@
 Replacement firmware that turns a **Netgear GS105Ev2** into a switch your **UniFi** controller adopts and manages like a
 USW Flex Mini. No bridge, no container, no cloud: the switch speaks UniFi's protocol itself.
 
-> [!WARNING]
-> **Experimental, and you can brick your switch.** So far this runs on a single real switch. There is no warranty of any
-> kind. If neither the firmware nor Netgear's bootloader answers, only a serial adapter or a flash programmer helps.
+## Use at your own risk
 
-## Status
-
-| | |
-|---|---|
-| Installing, updating, DHCP, web page | works on a real switch |
-| Finding and being adopted by UniFi OS Server | works on a real switch |
-| VLANs, port settings, mirror, lights, reset button | tested in an emulator only |
-| **Known problem:** removing the switch in UniFi | on the real switch, it went silent and had to be unplugged once. Being looked into; VLAN changes may be affected as well |
-
-The emulator tests cover both known bootloaders, a stand-in controller, lost and damaged packets, and settings that lock
-the switch out. Adoption and management were also tried there with UniFi Network 10.6.109.
-[docs/hardware.md](docs/hardware.md) lists what the real switch has shown and what it still has to.
+This can brick your switch. There is no warranty of any kind.
 
 ## Features
 
@@ -70,7 +57,8 @@ A self-hosted Network application without UniFi OS does not announce itself: use
 
 ## The switch's page
 
-**The password is the last six characters of the serial number on the label**, with any user name, until you set another.
+**The user name is `root`, and the password is the last six characters of the serial number on the label**, until you set
+another password.
 A switch without a serial number in its flash asks for no password.
 
 The page has no HTTPS: the password is sent, and kept in the switch, unencrypted. Keep the switch in a network you trust.

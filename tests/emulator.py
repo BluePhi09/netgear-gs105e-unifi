@@ -111,7 +111,7 @@ def flash(update=OURS):
     return image.to_flash(update, DUMP, MAC)
 
 
-def login(word, user="admin"):
+def login(word, user="root"):
     return {"Authorization": "Basic " + base64.b64encode(f"{user}:{word}".encode()).decode()}
 
 
@@ -193,10 +193,13 @@ class Firmware(unittest.TestCase):
             s.http("GET", "/status", headers=login("no"))
             self.assertEqual(s.http("GET", "/status", headers=login(long))[0], 401)     # too soon after a wrong one
             time.sleep(3.5)
+            for user in ("admin", "", "Root", "root2", "roo"):
+                self.assertEqual(s.http("GET", "/status", headers=login(long, user))[0], 401)
+                time.sleep(2.5)
             self.assertEqual(s.http("POST", "/restart", headers={"X-GS105E": "1", **login(long)})[0], 200)
             s.wait("dhcp: address", 2)
             self.assertEqual(s.http("GET", "/status")[0], 401)
-            got = json.loads(s.http("GET", "/status", headers=login(long, ""))[1])
+            got = json.loads(s.http("GET", "/status", headers=login(long))[1])
             self.assertTrue(got["password"])
             self.assertEqual(change(s, "", **login(long)), 200)
             self.assertEqual(s.http("GET", "/status")[0], 200)

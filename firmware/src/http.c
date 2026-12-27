@@ -13,8 +13,8 @@
 // POST /controller/192.168.1.10          where to report; 0.0.0.0 for automatic
 // POST /password                         X-Password: the new one in base64, or empty for the one on the label
 // The POSTs need the header "X-GS105E: 1", which a page of another site cannot send, and a Host that is an IP address, which
-// a name that such a site points at the switch is not. Everything needs the password, as basic authentication with any
-// user name. Until one is set it is the last six characters of the serial number on the label; a switch that has no
+// a name that such a site points at the switch is not. Everything needs the password, as basic authentication for the
+// user root. Until one is set it is the last six characters of the serial number on the label; a switch that has no
 // serial number in its flash asks for none.
 
 #ifdef PROBE
@@ -59,7 +59,7 @@ static const __code char page[] =
     "$('p').innerHTML=s.ports.map((p,i)=>`<tr><td>${i+1}<td>${p.off?'off':p.up?p.speed+' Mbit/s':'\\u2013'}<td>${p.rx}<td>${p.tx}`).join('')}catch(e){}}"
     "async function post(w,h){$('m').textContent=await(await fetch(w,{method:'POST',headers:{'X-GS105E':'1',...h}})).text()}"
     "function ctl(){const a=prompt('IP address of the UniFi controller (0.0.0.0: find it by DHCP, else the gateway)',$('c').textContent);if(a)post('controller/'+a.trim())}"
-    "function pw(){const a=prompt('New password for this page, 32 bytes at most. Empty: the last six characters of the serial number on the label. The user name does not matter.');if(a!=null)post('password',{'X-Password':btoa(String.fromCharCode(...new TextEncoder().encode(a)))})}"
+    "function pw(){const a=prompt('New password for this page, 32 bytes at most. Empty: the last six characters of the serial number on the label. The user name is root.');if(a!=null)post('password',{'X-Password':btoa(String.fromCharCode(...new TextEncoder().encode(a)))})}"
     "async function go(w){if(!confirm(w=='restart'?'Restart the switch?':w=='defaults'?'Forget the UniFi controller, its settings and the password? After that the password is the last six characters of the serial number on the label.':'Go to the bootloader\\'s page for uploading firmware? It answers at this address, but only to computers in the same network as the switch. To come back here without an upload, switch it off and on.'))return;"
     "post(w)}"
     "u();setInterval(u,3000)</script>";
@@ -168,9 +168,8 @@ static bool allowed(void)
     if (uptime < closed_until) return false;
     memset(padded, 0, PASSWORD);
     if (base64(p, given, sizeof given)) {
-        for (i = 0; given[i] && given[i] != ':'; i++) {}
-        if (given[i]) {
-            p = given + i + 1;
+        if (starts(given, "root:")) {
+            p = given + 5;
             if (strlen((const char *)p) < PASSWORD) strcpy((char *)padded, (const char *)p);
         }
     }
@@ -214,7 +213,7 @@ static void handle(void)
 {
     out_start(answer, ANSWER_MAX);
     if (!allowed()) {
-        out_text("HTTP/1.0 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"GS105Ev2\", charset=\"UTF-8\"\r\nContent-Type: text/plain\r\n\r\nThe password is wrong or missing. Until another is set, it is the last six characters of the serial number on the label.");
+        out_text("HTTP/1.0 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"GS105Ev2\", charset=\"UTF-8\"\r\nContent-Type: text/plain\r\n\r\nThe user name or the password is wrong or missing. The user name is root. Until another password is set, it is the last six characters of the serial number on the label.");
         tcp_answer(answer, out - answer);
         return;
     }
