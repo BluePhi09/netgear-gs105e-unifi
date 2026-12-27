@@ -1,4 +1,4 @@
-# gs105e-unifi
+# UniFi firmware for the Netgear GS105Ev2
 
 Replacement firmware that turns a **Netgear GS105Ev2** into a switch your **UniFi** controller adopts and manages like a
 USW Flex Mini. No bridge, no container, no cloud: the switch speaks UniFi's protocol itself.
