@@ -1,7 +1,9 @@
 #include <stdint.h>
 #include <string.h>
+#include "sfr.h"      // before net.h
 #include "guard.h"
 #include "hw.h"
+#include "net.h"
 
 #define SLOTS 256
 #define STARTED 0x7F
@@ -54,6 +56,7 @@ void guard_start(void)
     if (slot == SLOTS) fresh_log(proven);
     start_number[3] = slot;
     if (!flash_program_byte(FLASH_BOOTLOG + slot, STARTED)) put_text("guard: this start could not be noted\n");
+    entropy[0] = TL0;                    // the flash takes a little longer or shorter each time
     put_text("guard: failed starts before this one ");
     put_hex(failed);
     put_char('\n');

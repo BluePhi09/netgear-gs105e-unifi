@@ -12,3 +12,23 @@ void f(uint16_t len) {
 It showed as short packets that were padded but sent with their old length. `--nogcse` avoids it, and the Makefile sets
 it for every file. Other options were not searched for the same fault; when something behaves impossibly, read the
 `.asm` file next to the object in `firmware/build`.
+
+One more, with `--nogcse` too:
+
+```c
+bool f(__xdata uint8_t *words, const __xdata uint8_t *from) {
+    static __xdata uint8_t address[4];
+    if (g(words, address)) from = address;
+    memcpy(to, from, 4);    // always copies `address`
+}
+```
+
+So a parameter is not given another value under a condition; copy what it points to instead.
+
+# Fast memory
+
+The compiler keeps intermediate results in the 128 bytes that can be reached fastest, each function in its own, and they
+are full. When the linker says `Could not get .. consecutive bytes in internal RAM`, take a big expression apart, or mark a
+function that need not be fast `__reentrant`: it keeps them on the stack. The stack begins behind these bytes and must
+not grow past `0xA0`, where `field.asm` and `block.asm` work; `block.asm` looks at it, and `build/firmware.mem` says where
+the stack begins.

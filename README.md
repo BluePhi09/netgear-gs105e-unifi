@@ -19,7 +19,7 @@ USW Flex Mini. No bridge, no container, no cloud: the switch speaks UniFi's prot
 - A small web page with port state, controller address, password, and a way back to Netgear's firmware
 
 Not supported: spanning tree and IGMP snooping (a Flex Mini has neither), firmware updates from UniFi (the command is
-ignored), adoption over SSH, HTTPS. Jumbo frames always pass, whatever the controller says.
+ignored), SSH, HTTPS for the page or for reporting to the controller. Jumbo frames always pass, whatever the controller says.
 
 ## Is my switch supported?
 
@@ -47,8 +47,13 @@ switch's page leads to the bootloader. Without an upload, switching off and on l
 
 ## Adoption
 
-With **UniFi OS Server** on the same network the switch finds the controller itself, usually within a minute, and
-appears in UniFi as *USW Flex Mini*. It looks in this order:
+A controller **on the same network** shows the switch about a minute after it starts, as *USW Flex Mini*, and there is
+nothing to set up: neither with UniFi OS nor with a self-hosted Network application. The switch announces itself as a
+Flex Mini does, and on *Adopt* the controller connects to it. How that works, and how well it is protected, is in
+[docs/adoption.md](docs/adoption.md).
+
+The switch also looks for a controller itself and reports to it, which works with one in another network, too. It looks
+in this order:
 
 1. an address set on the switch's page
 2. the address the DHCP server names (option 43)
@@ -56,7 +61,7 @@ appears in UniFi as *USW Flex Mini*. It looks in this order:
 4. whoever asks for UniFi devices on the same network (UDP port 10001), as UniFi OS Server does every ten seconds
 5. the gateway
 
-A self-hosted Network application without UniFi OS does not announce itself: use one of the first three.
+For a self-hosted Network application in another network use one of the first three.
 
 UniFi names devices after its own list of models, which has no Netgear switch in it, so it always says *USW Flex Mini* at
 first. Rename it in the device's settings in UniFi, to *Netgear GS105Ev2* for example. The picture stays the Flex Mini's.
@@ -93,7 +98,7 @@ For the emulator and the tests you also need Go and Python's `cryptography`:
 
     emulator/setup.sh               builds the emulator
     make -C firmware emulate        runs the firmware on http://127.0.0.1:8080
-    make -C firmware test           all tests, about 13 minutes
+    make -C firmware test           all tests, about 15 minutes
     python3 tests/lab.py up         a real controller in Docker, with the emulated switch
 
 These also need three files in `vendor/` that are Netgear's and therefore not in this repository:
@@ -116,6 +121,7 @@ release with the image and its checksum:
 | `emulator/` | support for this switch in the [rtl51](https://github.com/brennoo/rtl51) emulator |
 | `tests/` | the tests, and a lab with a real controller |
 | [docs/image-format.md](docs/image-format.md) | update image, flash layout, bootloader |
+| [docs/adoption.md](docs/adoption.md) | how a controller adopts the switch, and what protects it |
 | [docs/startup.md](docs/startup.md) | how the chip is set up |
 | [docs/hardware.md](docs/hardware.md) | what a real switch showed, first installation, ways back |
 | [docs/compiler.md](docs/compiler.md) | compiler problems and how they are avoided |

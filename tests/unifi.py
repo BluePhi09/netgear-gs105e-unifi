@@ -11,6 +11,7 @@ import pathlib
 import random
 import re
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -42,6 +43,7 @@ tap.stdout.readline()
 os.environ["RTL51_ONE_HOST"] = "1"
 os.environ["RTL51_PORT"] = "2=127.0.0.1:4000,peer=127.0.0.1:4001 " + " ".join(f"{p}=127.0.0.1:40{p}0,peer=127.0.0.1:40{p}1" for p in (3, 4, 5))
 from emulator import Switch, flash  # noqa: E402
+from port22 import Announcements, hangs_up, knock, order  # noqa: E402
 
 DEFAULT = bytes.fromhex("ba86f2bbe107c7c57eb5f2690775c712")
 KEY = bytes.fromhex("6b2e1f0c9d8a7b6c5d4e3f2a1b0c9d8e")
@@ -657,6 +659,146 @@ switch.port.4.stormctrl.ucast=9000
             reply = b"\x12\0\4\0\0\0\1" + b"\x13\0\6" + b"\2\0\0\0\x09\1"
             there.sendto(b"\2\x09" + len(reply).to_bytes(2) + reply, who)
             c.until("pending", lambda default, m: default)
+
+    def adopted(self):
+        return self.c.until("adoption", lambda default, m: not default)
+
+    def ready(self, s, times=1):
+        s.wait("tls: ready", times, 120)
+        time.sleep(0.5)
+
+    def test_announces_itself_and_is_adopted(self):
+        c = self.c
+        heard = Announcements()
+        self.addCleanup(heard.s.close)
+        self.c.key = KEY
+        with Switch(flash()) as s:
+            s.up()
+            said = heard.next()
+            self.assertIn("tls: ready", s.log())             # not before it can be adopted this way
+            mac = bytes.fromhex("020000000105")
+            want = [(0x02, mac + bytes([192, 168, 0, 239])), (0x01, mac), (0x0A, None), (0x0B, b"gs105e"), (0x0C, b"USMINI"), (0x14, b"USW-Flex-Mini"),
+                    (0x03, b"US.m487.boot_2.1.6+762.250807.1735"), (0x16, b"2.1.6.762"), (0x15, b"USMINI"), (0x17, b"\1"), (0x18, b"\0"), (0x2C, b"\3"),
+                    (0x19, b"\1"), (0x1A, b"\1"), (0x13, mac), (0x12, b"\0\0\0\1"), (0x1B, b"1.7.3")]
+            self.assertEqual([(t, None if t == 0x0A else v) for t, v in said], want)
+            later = dict(heard.next())
+            self.assertEqual(later[0x12], b"\0\0\0\2")
+            self.assertIn(int.from_bytes(later[0x0A]) - int.from_bytes(dict(said)[0x0A]), (10, 11))
+
+            # The page answers while the switch calculates
+            seen, stop = [], threading.Event()
+
+            def look():
+                while not stop.is_set():
+                    seen.append(s.http("GET", "/status")[0])
+
+            looking = threading.Thread(target=look)
+            looking.start()
+            before = json.loads(s.http("GET", "/status")[1])["uptime"]
+            with knock() as k:
+                self.assertEqual((k.version(), k.cipher()[0]), ("TLSv1.2", "ECDHE-ECDSA-AES128-GCM-SHA256"))
+                stop.set()
+                looking.join()
+                took = json.loads(s.http("GET", "/status")[1])["uptime"] - before
+                print("handshake:", took, "seconds of the switch's own time;", len(seen), "pages meanwhile")
+                self.assertLess(took, 25)
+                self.assertGreater(len(seen), 3)
+                self.assertEqual(set(seen), {200})
+                k.sendall(order(KEY))
+            said = self.adopted()
+            self.assertEqual((said["inform_url"], said["cfgversion"], said["default"]), ("http://192.168.0.10:8080/inform", "0123456789abcdef", False))
+            self.assertTrue(all(default is False for default, _, _ in c.informs))       # nobody had told it where to report
+            self.assertRaises(ConnectionRefusedError, knock)
+            c.queue.append(c.setparam("2" * 16, system_cfg=VLANS))
+            c.until("a config", lambda _, m: m["cfgversion"] == "2" * 16)
+            s.wait("the new network works")
+            self.assertNotIn(KEY.hex(), s.log())
+        with Switch(s.flash) as s:
+            self.assertEqual(self.adopted()["cfgversion"], "2" * 16)
+            self.assertRaises(ConnectionRefusedError, knock)
+
+    def test_failed_connections_leave_room_for_a_good_one(self):
+        self.c.key = KEY
+        with Switch(flash()) as s:
+            s.up()
+            self.assertRaises(ConnectionRefusedError, knock)             # it is not ready yet
+            self.ready(s)
+            strict = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)             # like a controller that does not like the certificate
+            strict.check_hostname = False
+            self.assertRaises(ssl.SSLCertVerificationError, knock, context=strict)
+            self.ready(s, 2)
+            newest = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            newest.check_hostname, newest.minimum_version = False, ssl.TLSVersion.TLSv1_3
+            self.assertRaisesRegex(ssl.SSLError, "(?i)alert", knock, context=newest)
+            for rubbish in (b"SSH-2.0-OpenSSH_9.9\r\n", b"\x16\3\1\xff\xff", b"\x16\3\1\0\5\1\0\0\1\0", b"\x16\3\1\2\0" + bytes(100), bytes(5000)):
+                with socket.create_connection(("192.168.0.239", 22), timeout=30) as k:
+                    k.sendall(rubbish)
+                    self.assertTrue(hangs_up(k))
+            idle = socket.create_connection(("192.168.0.239", 22), timeout=30)      # says nothing, and gives way
+            self.addCleanup(idle.close)
+            knock().close()                                              # hangs up instead of saying anything
+            self.ready(s, 3)
+            with knock() as k:
+                k.sendall(b'{"type":"adopt","authkey":"zz"}')            # and what it says has to make sense
+                self.assertTrue(hangs_up(k))
+            self.ready(s, 4)
+            self.assertFalse(json.loads(s.http("GET", "/status")[1])["adopted"])
+            raw, k, ours = knock(chunk=100)                              # its words in many small packets
+            words = order(KEY, url="http://unifi.example:8080/inform")
+            for at in range(0, len(words), 50):
+                k.write(words[at:at + 50])
+            raw.sendall(ours.read())
+            raw.close()
+            self.assertEqual(self.adopted()["inform_url"], "http://192.168.0.10:8080/inform")       # a name: then where it came from
+            self.assertEqual(s.log().count("Loader start"), 1)
+
+    def test_a_key_by_inform_while_a_connection_is_open(self):
+        c = self.c
+        with Switch(flash()) as s:
+            self.start(s)
+            c.until("pending", lambda default, m: default)
+            self.ready(s)
+            answer, held = c.inform, threading.Event()
+
+            def slowly(packet):                  # it is asked for the key, and somebody connects before it has it
+                held.set()
+                time.sleep(2)
+                return answer(packet)
+
+            c.inform = slowly
+            c.adopt = True
+            held.wait(60)
+            try:
+                with knock() as k:
+                    k.sendall(order(bytes([0x77] * 16)))
+                    k.recv(100)
+            except (ssl.SSLError, OSError):
+                pass
+            self.adopted()
+            said = c.until("another", lambda default, m: not default)
+            self.assertEqual(said["default"], False)
+            c.inform = answer
+            c.queue.append(c.setparam("2" * 16, system_cfg=VLANS + system_cfg()))       # the memory is inform.c's again
+            c.until("a config", lambda _, m: m["cfgversion"] == "2" * 16)
+
+    def test_adoption_by_connection_with_lost_packets(self):
+        LOSS.touch()
+        self.addCleanup(LOSS.unlink)
+        self.c.key = KEY
+        with Switch(flash()) as s:
+            s.up()
+            for _ in range(10):                  # as a controller does: with each announcement, until it works
+                try:
+                    s.wait("tls: ready", s.log().count("tls: a controller") + 1, 120)
+                    with knock() as k:
+                        k.sendall(order(KEY))
+                        k.unwrap()
+                except (ssl.SSLError, OSError):
+                    pass
+                if "adopted" in s.log():
+                    break
+                time.sleep(2)
+            self.adopted()
 
     def test_names_that_lead_out_of_the_network(self):
         os.environ["RTL51_NO_DHCP"] = "1"

@@ -40,6 +40,10 @@ A switch marked VB has 2 MB: its MAC address and serial number are at `0x1fc000`
 
 Code address `0x4000` to `0xffff` shows bank *b* (register `0x96`) from flash `0x4000 + (b - 1) * 0xc000`.
 
+This firmware has two banks: bank 3 from `0x1c000` on, with the repeated header at its address `0x5000`, and bank 4 from
+`0x28000` on. Its own data begins at `0xf8000`. A call from one bank to the other goes through `__sdcc_banked_call` in
+`start.asm`; the linker's addresses have the bank's number in front, as in `0x44000`.
+
 ## What the bootloader does
 
 Seen in the emulator with a changed text in Netgear's firmware:

@@ -288,7 +288,7 @@ static void storms(uint8_t p, const __xdata port_t *port)
 static __xdata uint16_t in_vlan;        // the VLAN this processor was put in last, 0 for none
 static __xdata bool placed;
 
-void network_apply(const __xdata network_t *n)
+void network_apply(const __xdata network_t *n) __reentrant
 {
     uint16_t now = n->count ? n->management : 0;
     uint8_t v, k, p, mirror = n->mirror_to ? 1 << (n->mirror_to - 1) : 0;

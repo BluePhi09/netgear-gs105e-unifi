@@ -12,4 +12,5 @@ git cat-file -e "$commit" 2>/dev/null || git fetch -q origin "$commit"
 git checkout -q -f "$commit"
 git apply "$root/emulator/gs105e.patch"
 go build -o "$root/.cache/rtl51-gs105e" ./cmd/rtl51
+go build -o "$root/.cache/rtl51-core" "$root/emulator/core/main.go"
 echo "built $root/.cache/rtl51-gs105e"

@@ -1,7 +1,9 @@
 #include <string.h>
 #include "gcm.h"
+#include "hw.h"
+#include "net.h"
 
-static const CODE uint8_t sbox[256] = {
+static const __code uint8_t sbox[256] = {
     0x63, 0x7C, 0x77, 0x7B, 0xF2, 0x6B, 0x6F, 0xC5, 0x30, 0x01, 0x67, 0x2B, 0xFE, 0xD7, 0xAB, 0x76,
     0xCA, 0x82, 0xC9, 0x7D, 0xFA, 0x59, 0x47, 0xF0, 0xAD, 0xD4, 0xA2, 0xAF, 0x9C, 0xA4, 0x72, 0xC0,
     0xB7, 0xFD, 0x93, 0x26, 0x36, 0x3F, 0xF7, 0xCC, 0x34, 0xA5, 0xE5, 0xF1, 0x71, 0xD8, 0x31, 0x15,
@@ -20,14 +22,17 @@ static const CODE uint8_t sbox[256] = {
     0x8C, 0xA1, 0x89, 0x0D, 0xBF, 0xE6, 0x42, 0x68, 0x41, 0x99, 0x2D, 0x0F, 0xB0, 0x54, 0xBB, 0x16,
 };
 
-static XDATA uint8_t round_keys[176];
-static XDATA uint8_t block[16], counter[16], hash[16], first[16];
-static XDATA uint8_t multiples[16][16];     // of the hash key, by 4 bits
+static __xdata uint8_t round_keys[176];
+static __xdata uint8_t block[16], counter[16], hash[16], first[16];
+static __xdata uint8_t multiples[16][16];     // of the hash key, by 4 bits
+static __xdata uint8_t header_len;
 
-static XDATA bool sealing;
-static XDATA uint8_t breaths;
+static __xdata bool sealing;
+static __xdata uint8_t breaths;
 
-// Sealing takes seconds, so the network gets its turn in between: nothing it does touches what is being sealed.
+// Sealing an inform takes seconds, so the network gets its turn in between: nothing it does touches what is being sealed.
+// Not with something short: that is tls.c's, which runs from another flash bank than net_poll().
+#define LONG 256
 static void breathe(void)
 {
     time_poll();
@@ -38,10 +43,10 @@ static void breathe(void)
 
 // --- AES ---
 
-static void aes_key(const XDATA uint8_t *key)
+static void aes_key(const __xdata uint8_t *key)
 {
     uint8_t i, rcon = 1;
-    XDATA uint8_t *w = round_keys;
+    __xdata uint8_t *w = round_keys;
     memcpy(w, key, 16);
     for (i = 0; i < 10; i++) {
         uint8_t k;
@@ -62,7 +67,7 @@ static void aes_block(void)
 {
     uint8_t s[16];
     uint8_t i, round, a, b, c, d, all;
-    const XDATA uint8_t *k = round_keys;
+    const __xdata uint8_t *k = round_keys;
     for (i = 0; i < 16; i++) s[i] = block[i] ^ *k++;
     for (round = 10; round; round--) {
         for (i = 0; i < 16; i++) s[i] = sbox[s[i]];
@@ -86,11 +91,13 @@ static void aes_block(void)
 
 // --- GHASH ---
 
-static const CODE uint16_t reduce[16] = {0x0000, 0x1C20, 0x3840, 0x2460, 0x7080, 0x6CA0, 0x48C0, 0x54E0, 0xE100, 0xFD20, 0xD940, 0xC560, 0x9180, 0x8DA0, 0xA9C0, 0xB5E0};
+static const __code uint16_t reduce[16] = {0x0000, 0x1C20, 0x3840, 0x2460, 0x7080, 0x6CA0, 0x48C0, 0x54E0, 0xE100, 0xFD20, 0xD940, 0xC560, 0x9180, 0x8DA0, 0xA9C0, 0xB5E0};
 
-static void hash_key(void)
+static void hash_key(void) __reentrant
 {
     uint8_t i, k, carry, next;
+    __xdata uint8_t *to;
+    const __xdata uint8_t *from;
     memset(multiples, 0, sizeof multiples);
     memset(block, 0, 16);
     aes_block();
@@ -107,7 +114,10 @@ static void hash_key(void)
     for (i = 3; i < 16; i++) {
         uint8_t low = i & -i;
         if (low == i) continue;
-        for (k = 0; k < 16; k++) multiples[i][k] = multiples[low][k] ^ multiples[i ^ low][k];
+        memcpy(multiples[i], multiples[low], 16);
+        to = multiples[i];
+        from = multiples[i ^ low];
+        for (k = 16; k; k--) *to++ ^= *from++;
     }
 }
 
@@ -117,7 +127,7 @@ static void hash_multiply(void)
     uint8_t i, k, n, out;
     for (k = 0; k < 16; k++) z[k] = 0;
     for (i = 32; i--;) {
-        const XDATA uint8_t *m;
+        const __xdata uint8_t *m;
         if (i != 31) {                      // z times x^4
             uint16_t r;
             out = z[15] & 15;
@@ -134,7 +144,7 @@ static void hash_multiply(void)
     for (k = 0; k < 16; k++) hash[k] = z[k];
 }
 
-static void hash_data(const XDATA uint8_t *p, uint16_t len)
+static void hash_data(const __xdata uint8_t *p, uint16_t len)
 {
     uint8_t i, n;
     while (len) {
@@ -165,22 +175,29 @@ static void count(void)
         if (++counter[i]) break;
 }
 
-static void start(const XDATA uint8_t *key, const XDATA uint8_t *header)
+void gcm_start(const __xdata uint8_t *key, const __xdata uint8_t *iv, uint8_t iv_len, const __xdata uint8_t *header, uint8_t len)
 {
+    header_len = len;
     aes_key(key);
     hash_key();
-    memset(hash, 0, 16);                    // an IV that is not 12 bytes long is hashed
-    hash_data(header + 16, 16);
-    hash_lengths(0, 16);
-    memcpy(counter, hash, 16);
+    memset(hash, 0, 16);
+    if (iv_len == 12) {
+        memcpy(counter, iv, 12);
+        memset(counter + 12, 0, 3);
+        counter[15] = 1;
+    } else {                                // others are hashed
+        hash_data(iv, iv_len);
+        hash_lengths(0, iv_len);
+        memcpy(counter, hash, 16);
+    }
     memcpy(block, counter, 16);
     aes_block();
     memcpy(first, block, 16);
     memset(hash, 0, 16);
-    hash_data(header, 40);
+    hash_data(header, len);
 }
 
-static void crypt(XDATA uint8_t *p, uint16_t len)
+static void crypt(__xdata uint8_t *p, uint16_t len)
 {
     uint8_t i, n;
     while (len) {
@@ -194,26 +211,24 @@ static void crypt(XDATA uint8_t *p, uint16_t len)
     }
 }
 
-void gcm_seal(const XDATA uint8_t *key, const XDATA uint8_t *header, XDATA uint8_t *data, uint16_t len)
+void gcm_seal(__xdata uint8_t *data, uint16_t len)
 {
     uint8_t i;
-    sealing = true;
-    start(key, header);
+    sealing = len >= LONG;
     crypt(data, len);
     hash_data(data, len);
     sealing = false;
-    hash_lengths(40, len);
+    hash_lengths(header_len, len);
     data += len;
     for (i = 0; i < 16; i++) *data++ = hash[i] ^ first[i];
 }
 
-bool gcm_open(const XDATA uint8_t *key, const XDATA uint8_t *header, XDATA uint8_t *data, uint16_t len)
+bool gcm_open(__xdata uint8_t *data, uint16_t len)
 {
     uint8_t i, wrong = 0;
-    const XDATA uint8_t *tag = data + len;
-    start(key, header);
+    const __xdata uint8_t *tag = data + len;
     hash_data(data, len);
-    hash_lengths(40, len);
+    hash_lengths(header_len, len);
     for (i = 0; i < 16; i++) wrong |= *tag++ ^ hash[i] ^ first[i];
     if (wrong) return false;
     crypt(data, len);

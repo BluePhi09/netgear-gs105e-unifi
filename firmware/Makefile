@@ -1,6 +1,6 @@
 # make            builds build/gs105e-unifi.bin, an update image for the bootloader's page
 # make emulate    runs it in the emulator (emulator/setup.sh first), on http://127.0.0.1:8080
-# make test       runs tests/emulator.py
+# make test       all of tests/
 ROOT := ..
 SDCC ?= $(ROOT)/toolchain/bin/sdcc
 AS := $(dir $(SDCC))sdas8051
@@ -9,9 +9,12 @@ VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 
 # hw.c, start.asm, the rest of COMMON and the compiler's library go to common code, 0x1000 to 0x3ffd. The rest goes to flash bank 3:
 # LOW into the 4 KB before the image header that sits at 0x5000, BANKED behind it. Nothing in LOW runs before the guard
-# has counted the start.
+# has counted the start. BANK4 is what comes after bank 3 in the flash. Between banks only functions marked __banked can be
+# called, and common code called from bank 4 must not call bank 3.
 COMMON := main hw gcm text client
 LOW := neighbors
+FAR := tls p256 sha256 random page
+ASM := start field block
 BANKED := switch net guard http settings inform network dns discover probe
 # --nogcse: with it on, SDCC 4.6.0 takes a parameter's old value after a loop that changed it (docs/compiler.md)
 FLAGS := -mmcs51 --nogcse --model-large --std-c23 --opt-code-size --Werror -DVERSION='"$(VERSION)"' $(EXTRA)
@@ -37,12 +40,16 @@ $(BANKED:%=$(B)/%.rel): $(B)/%.rel: src/%.c $(HEADERS) Makefile | $(B)
 $(LOW:%=$(B)/%.rel): $(B)/%.rel: src/%.c $(HEADERS) Makefile | $(B)
 	$(SDCC) $(FLAGS) --codeseg BANK3LOW --constseg BANK3LOW -c $< -o $@
 
-$(B)/start.rel: src/start.asm | $(B)
+$(FAR:%=$(B)/%.rel): $(B)/%.rel: src/%.c $(HEADERS) Makefile | $(B)
+	$(SDCC) $(FLAGS) --codeseg BANK4 --constseg BANK4 -c $< -o $@
+
+$(ASM:%=$(B)/%.rel): $(B)/%.rel: src/%.asm | $(B)
 	$(AS) -plosgff -o $@ $<
 
 # --xram-size: Netgear's firmware uses the memory up to 0x7FC1; main.c looks whether it is there
-$(B)/firmware.ihx: $(COMMON:%=$(B)/%.rel) $(B)/start.rel $(BANKED:%=$(B)/%.rel) $(LOW:%=$(B)/%.rel)
-	$(SDCC) $(FLAGS) --code-loc 0x1000 --xram-loc 0x0001 --xram-size 0x7FBF -Wl-bBANK3=0x5014 -Wl-bBANK3LOW=0x4000 -o $@ $^
+# The banks' addresses have the bank's number in front, which is where a __banked call finds it
+$(B)/firmware.ihx: $(COMMON:%=$(B)/%.rel) $(ASM:%=$(B)/%.rel) $(BANKED:%=$(B)/%.rel) $(LOW:%=$(B)/%.rel) $(FAR:%=$(B)/%.rel)
+	$(SDCC) $(FLAGS) --code-loc 0x1000 --xram-loc 0x0001 --xram-size 0x7FBF -Wl-bBANK3=0x35014 -Wl-bBANK3LOW=0x34000 -Wl-bBANK4=0x44000 -Wl-r -o $@ $^
 
 $(B)/gs105e-unifi.bin: $(B)/firmware.ihx $(ROOT)/tools/image.py
 	python3 $(ROOT)/tools/image.py build $< $@

@@ -21,7 +21,9 @@ FLASH_SIZE = 0x100000
 FLASH_COMMON, FLASH_BANK3, FLASH_BODY, FLASH_MAC = 0x1002, 0x1C000, 0x1D000, 0xFC000
 BODY_LIMIT = 0xF8000                        # this firmware's settings and start log; the MAC and Netgear's settings are above it
 COMMON_AT, COMMON_END = 0x1000, 0x3FFE      # code addresses
-BANK3_AT, HOLE_AT = 0x4000, 0x5000          # the repeated header sits in the hole
+BANK3_AT, HOLE_AT = 0x34000, 0x35000        # with the bank's number in front; the repeated header sits in the hole
+BANKS = (3, 4)                              # each has 0x4000..0xffff, and in the flash they follow each other
+BANK_LEN = 0xC000
 
 
 def split(update):
@@ -61,16 +63,19 @@ def seal(update):
 
 def read_ihx(text):
     """{address: byte} of an Intel hex file."""
-    out = {}
+    out, base = {}, 0
     for n, line in enumerate(text.split(), 1):
         raw = bytes.fromhex(line[1:]) if line.startswith(":") else b""
         if len(raw) < 5 or len(raw) != raw[0] + 5 or sum(raw) & 0xFF:
             raise ValueError(f"line {n} is not Intel hex")
         if raw[3] == 1:
             break
+        if raw[3] == 4:
+            base = (raw[4] << 8 | raw[5]) << 16
+            continue
         if raw[3] != 0:
             raise ValueError(f"line {n}: record type {raw[3]}")
-        at = raw[1] << 8 | raw[2]
+        at = base | raw[1] << 8 | raw[2]
         for i, byte in enumerate(raw[4:-1]):
             if at + i in out:
                 raise ValueError(f"two things at code address 0x{at + i:04x}")
@@ -81,16 +86,17 @@ def read_ihx(text):
 def build(code):
     """An update image of {code address: byte}."""
     for at in code:
-        if not (COMMON_AT <= at < COMMON_END or BANK3_AT <= at < HOLE_AT or HOLE_AT + HEADER <= at < 0x10000):
+        if not (COMMON_AT <= at < COMMON_END or (at >> 16 in BANKS and at & 0xFFFF >= 0x4000 and not HOLE_AT <= at < HOLE_AT + HEADER)):
             raise ValueError(f"something is at code address 0x{at:04x}, where no code can be")
     # The bootloader jumps to 0x1000, and its timer interrupt calls 0x100B: a jump to something that only returns
     tick = code.get(COMMON_AT + 12, 0) << 8 | code.get(COMMON_AT + 13, 0)
     if code.get(COMMON_AT) != 0x02 or code.get(COMMON_AT + 11) != 0x02 or code.get(tick) != 0x22:
         raise ValueError("no jump at 0x1000, or none at 0x100b to a lone return")
-    end = max(max(code) + 1, HOLE_AT + HEADER)
     common = bytes(code.get(a, 0xFF) for a in range(COMMON_AT, COMMON_END))
-    bank3 = bytes(code.get(a, 0xFF) for a in range(BANK3_AT, end))
-    return seal(bytes(HEADER) + common + bank3)
+    banks = bytes(code.get(bank << 16 | a, 0xFF) for bank in BANKS for a in range(0x4000, 0x10000))
+    last = max(code)
+    end = (BANKS.index(last >> 16) * BANK_LEN + (last & 0xFFFF) - 0x4000 + 1) if last >= BANK3_AT else 0
+    return seal(bytes(HEADER) + common + banks[:max(end, BANK3_LEN + HEADER)])
 
 
 def problems(data):
@@ -176,8 +182,9 @@ def main():
         if a.cmd == "build":
             code = read_ihx(read(a.input).decode("ascii"))
             write(a.output, build(code))
-            common, low = sum(at < COMMON_END for at in code), sum(BANK3_AT <= at < HOLE_AT for at in code)
-            print(f"{a.output}: common code {common} of {COMMON_LEN}, bank 3 {low} of {BANK3_LEN} and {len(code) - common - low} of {0x10000 - HOLE_AT - HEADER} bytes")
+            used = lambda start, end: f"{sum(start <= at < end for at in code)} of {end - start}"  # noqa: E731
+            print(f"{a.output}: common code {used(COMMON_AT, COMMON_END)}, bank 3 {used(BANK3_AT, HOLE_AT)} and "
+                  f"{used(HOLE_AT + HEADER, 0x40000)}, bank 4 {used(0x44000, 0x50000)} bytes")
         elif a.cmd == "seal":
             write(a.output, seal(read(a.input)))
         else:

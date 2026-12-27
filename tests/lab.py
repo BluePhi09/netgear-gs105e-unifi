@@ -2,7 +2,8 @@
 """A real UniFi Network controller in Docker, with the emulated switch on its network, for trying things by hand.
 
     lab.py up       controller, database, switch; prints the login of https://127.0.0.1:18443
-    lab.py switch   the switch again, with the firmware built last (its settings are lost)
+    lab.py switch   the switch again, with the firmware built last (its settings are lost). It announces itself, and the
+                    controller connects to it to adopt it; with "told" behind it, it knows the controller's address, too
     lab.py adopt    presses Adopt and waits
     lab.py forget   makes the controller forget the switch, and adopts it again with the firmware built last
     lab.py plug 3   a computer at port 3, 4 or 5 says hello a few times
@@ -106,16 +107,18 @@ def up():
     print(f"{BASE}  user lab, password in {DIR / 'password'}")
 
 
-def switch():
+def switch(told=False):
     from emulator import flash
     docker("rm", "-f", SWITCH, check=False)
     (DIR / "flash.bin").write_bytes(flash() * 2)
     script = ("python3 -u /repo/emulator/tap.py 192.168.0.10/24 4001 4000 & sleep 1; "
-              "sleep infinity | RTL51_ONE_HOST=1 /repo/.cache/rtl51-gs105e boot -http 127.0.0.1:8081 -port 2=127.0.0.1:4000,peer=127.0.0.1:4001 "
-              + "".join(f"-port {p}=127.0.0.1:40{p}0,peer=127.0.0.1:40{p}1 " for p in (3, 4, 5)) + "/repo/.cache/lab/flash.bin")
+              "sleep infinity | RTL51_ONE_HOST=1 /cache/rtl51-gs105e boot -http 127.0.0.1:8081 -port 2=127.0.0.1:4000,peer=127.0.0.1:4001 "
+              + "".join(f"-port {p}=127.0.0.1:40{p}0,peer=127.0.0.1:40{p}1 " for p in (3, 4, 5)) + "/cache/lab/flash.bin")
     docker("run", "-d", "--name", SWITCH, "--network", f"container:{UNIFI}", "--cap-add", "NET_ADMIN", "--device", "/dev/net/tun",
-           "-v", f"{ROOT}:/repo:ro", PYTHON, "sh", "-c", script)
+           "-v", f"{ROOT}:/repo:ro", "-v", f"{(ROOT / '.cache').resolve()}:/cache:ro", PYTHON, "sh", "-c", script)
     wait("switch", lambda: "dhcp: address" in log(), 90)
+    if not told:
+        return
     tell = "import urllib.request as u; print(u.urlopen(u.Request('http://127.0.0.1:8081/controller/192.168.0.10', b'', {'X-GS105E': '1'}), timeout=30).read())"
     print(docker("exec", SWITCH, "python3", "-c", tell).strip())
 
@@ -162,7 +165,7 @@ def forget():
     print("forget", API().login()("/api/s/default/cmd/sitemgr", {"cmd": "delete-device", "mac": MAC}).get("meta"))
     docker("rm", "-f", SWITCH, check=False)
     time.sleep(5)
-    switch()
+    switch("told" in sys.argv)
     wait("pending", lambda: (API().login().device() or {}).get("state") == 2, 120)
     time.sleep(12)
     adopt()
@@ -278,4 +281,4 @@ def down():
 
 
 if __name__ == "__main__":
-    {"up": up, "switch": switch, "adopt": adopt, "forget": forget, "tour": tour, "soak": soak, "plug": plug, "device": device, "log": lambda: print(log()), "down": down}[sys.argv[1]]()
+    {"up": up, "switch": lambda: switch("told" in sys.argv), "adopt": adopt, "forget": forget, "tour": tour, "soak": soak, "plug": plug, "device": device, "log": lambda: print(log()), "down": down}[sys.argv[1]]()

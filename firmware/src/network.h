@@ -39,7 +39,7 @@ typedef struct {
 void network_defaults(__xdata network_t *n);
 bool network_parse(const __xdata uint8_t *config, __xdata network_t *n);   // false: not something this switch can do
 void network_start(void);          // once, before the first network_apply()
-void network_apply(const __xdata network_t *n);
+void network_apply(const __xdata network_t *n) __reentrant;
 void network_leave(void);          // to the bootloader, with the ports as it expects them
 
 #endif

@@ -1,4 +1,4 @@
-// A small IPv4 stack: ARP, ping, DHCP client, and TCP with one connection and one segment under way at a time.
+// A small IPv4 stack: ARP, ping, DHCP client, and TCP with one segment under way at a time. Its two servers have one connection each.
 #ifndef NET_H
 #define NET_H
 
@@ -26,6 +26,12 @@ void http_data(const __xdata uint8_t *data, uint16_t len);
 // and is answered with this: sends `len` bytes, which must stay where they are until tcp_idle(), then closes
 void tcp_answer(const __xdata uint8_t *data, uint16_t len);
 bool tcp_idle(void);
+
+// The one on port 22 is tls.c. It is answered with these:
+void tls_say(const __xdata uint8_t *data, uint16_t len, bool close) __banked;     // `data` must stay until they answer
+bool tls_connected(void) __banked;
+void tls_drop(void) __banked;
+void tls_peer(__xdata uint8_t *ip) __banked;
 
 // For the other modules that speak on the network
 #ifndef MSS

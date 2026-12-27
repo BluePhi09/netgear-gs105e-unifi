@@ -14,3 +14,20 @@ ___sdcc_external_startup::
 	mov	0xBA,#0x80
 	mov	dpl,#0		; run the rest of the startup code
 	ret
+
+; Calls between the flash banks 3 and 4: functions marked __banked. The compiler puts address and bank in r0 to r2.
+	.globl __sdcc_banked_call, __sdcc_banked_ret
+	.area CSEG (CODE)
+__sdcc_banked_call::
+	push	0x96
+	xch	a,r0
+	push	acc
+	mov	a,r1
+	push	acc
+	mov	0x96,r2
+	xch	a,r0
+	ret				; into the function
+
+__sdcc_banked_ret::
+	pop	0x96
+	ret

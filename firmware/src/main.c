@@ -6,6 +6,7 @@
 #include "net.h"
 #include "settings.h"
 #include "switch.h"
+#include "tls.h"
 
 // The bootloader's timer interrupt calls 0x100B, where Netgear's firmware has its own, unless a flag of the bootloader is
 // set. That can happen between its jump to 0x1000 and our switching the interrupts off, and after our jump back to it.
@@ -22,14 +23,14 @@ void bootloader_tick(void) __interrupt(1) __naked
 static bool memory(void)
 {
     static const __code uint16_t at[] = {MEMORY_TOP, MEMORY_TOP - 0x4000, MEMORY_TOP - 0x2000, MEMORY_TOP - 0x6000, MEMORY_TOP - 0x7000, MEMORY_TOP - 0x7800};
-    static __data uint8_t old[sizeof at / sizeof *at];
+    __idata uint8_t *old = (__idata uint8_t *)0xF0;      // where the stack does not get to
     uint8_t i;
     bool ok = true;
-    for (i = 0; i < sizeof old; i++) old[i] = *(__xdata uint8_t *)at[i];
-    for (i = 0; i < sizeof old; i++) *(__xdata uint8_t *)at[i] = 0xA5 ^ i;
-    for (i = 0; i < sizeof old; i++)
+    for (i = 0; i < sizeof at / sizeof *at; i++) old[i] = *(__xdata uint8_t *)at[i];
+    for (i = 0; i < sizeof at / sizeof *at; i++) *(__xdata uint8_t *)at[i] = 0xA5 ^ i;
+    for (i = 0; i < sizeof at / sizeof *at; i++)
         if (*(__xdata uint8_t *)at[i] != (0xA5 ^ i)) ok = false;
-    for (i = 0; i < sizeof old; i++) *(__xdata uint8_t *)at[i] = old[i];
+    for (i = 0; i < sizeof at / sizeof *at; i++) *(__xdata uint8_t *)at[i] = old[i];
     return ok;
 }
 
@@ -63,6 +64,7 @@ void main(void)
         time_poll();
         net_poll();
         http_poll();
+        tls_poll();
         inform_poll();
         button_poll();
         guard_poll();

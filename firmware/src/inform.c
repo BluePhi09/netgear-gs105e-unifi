@@ -11,20 +11,16 @@
 #include "settings.h"
 #include "switch.h"
 #include "text.h"
+#include "tls.h"
 
-#ifndef MODEL
-#define MODEL "USMINI"
-#define MODEL_DISPLAY "USW Flex Mini"
-#define MODEL_VERSION "2.1.6.762"
-#endif
-
-#define SIZE 18000                       // with all the rest, this firmware's data ends below 0x7FC0
 #define PACKET 512                       // room for the HTTP header before it
 #define HEAD 40
 #define PLAIN 10240                      // 64 devices and all the rest are about 9 KB
 #define PORT 8080
+_Static_assert(PACKET + HEAD + PLAIN + GCM_TAG <= INFORM_FIRST, "an inform is longer than what is kept for it");
 
-static __xdata uint8_t buffer[SIZE + 1];
+__xdata uint8_t inform_buffer[INFORM_SIZE + 1];
+#define buffer inform_buffer
 static __xdata uint32_t next, sequence;
 static __xdata bool busy, locating;
 
@@ -208,7 +204,8 @@ static void send(void)
     put32(h + 28, ++sequence);
     h[35] = 1;
     put16(h + 38, len + GCM_TAG);
-    gcm_seal(key, h, h + HEAD, len);
+    gcm_start(key, h + 16, 16, h, HEAD);
+    gcm_seal(h + HEAD, len);
     len += HEAD + GCM_TAG;
 
     out_start(buffer, PACKET);
@@ -220,16 +217,18 @@ static void send(void)
     head = out - buffer;
     h -= head;
     memmove(h, buffer, head);
-    client_start(asked, PORT, h, head + len, buffer, SIZE);
+    client_start(asked, PORT, h, head + len, buffer, settings.adopted ? INFORM_SIZE : INFORM_FIRST - 1);
     busy = true;
 }
 
 // --- what we hear ---
 
+static __xdata uint8_t *__xdata heard;   // JSON
+
 // The value of a name in the outermost object, or null.
 static __xdata uint8_t *find(const __code char *name)
 {
-    __xdata uint8_t *p = buffer;
+    __xdata uint8_t *p = heard;
     uint8_t depth = 0;
     bool is_name = false;
     for (; *p; p++) {
@@ -332,11 +331,46 @@ static void failed(const __xdata uint8_t *version)
     if (failures < PAUSES) failures++;
 }
 
+// Does the text begin with 16 bytes in hexadecimal, and nothing else behind them on its line?
+static bool parse_key(const __xdata uint8_t *s, __xdata uint8_t *to)
+{
+    return s && parse_hex(s, to, 16) && (!s[32] || s[32] == '\n');
+}
+
+static void adopted(const __xdata uint8_t *new_key)
+{
+    memcpy(settings.key, new_key, 16);
+    settings.adopted = true;
+    settings_save();
+    put_text("inform: adopted\n");
+}
+
+bool inform_adopt(__xdata uint8_t *words, const __xdata uint8_t *from) __banked
+{
+    static __xdata uint8_t *__xdata type, *__xdata word, *__xdata url;
+    static __xdata uint8_t new_key[16], address[4];
+    heard = words;
+    type = find("type");
+    word = find("authkey");
+    url = find("url");
+    if (!is(string(type), "adopt") || !parse_key(string(word), new_key)) return false;
+    url = string(url);
+    memcpy(settings.controller, from, 4);
+    if (url && !memcmp(url, "http://", 7) && parse_ip(url + 7, address) && get32(address)) memcpy(settings.controller, address, 4);    // else it is a name
+    // An inform that is under way has the key every new device has. Its answer must not count any more.
+    busy = false;
+    client_state = CLIENT_IDLE;
+    next = uptime;
+    adopted(new_key);
+    return true;
+}
+
 static void obey(void)
 {
     static __xdata uint8_t *__xdata type, *__xdata mgmt, *__xdata config, *__xdata command, *__xdata time, *__xdata interval;
     static __xdata uint8_t now[16], version[17], new_key[16];
     __xdata uint8_t *p;
+    heard = buffer;
     type = find("_type");
     mgmt = find("mgmt_cfg");
     config = find("system_cfg");
@@ -359,14 +393,10 @@ static void obey(void)
     if (!settings.adopted) {
         // The default key is public, so all that counts here is being given another one
         if (!is(type, "setparam")) return;
-        p = line(mgmt, "authkey");
-        if (!p || !parse_hex(p, new_key, 16) || (p[32] && p[32] != '\n')) return;
-        memcpy(settings.key, new_key, 16);
-        settings.adopted = true;
+        if (!parse_key(line(mgmt, "authkey"), new_key)) return;
         if (!settings.controller[0]) inform_controller(settings.controller);     // stay with the one that adopted
         take(line(mgmt, "cfgversion"), settings.cfgversion, sizeof settings.cfgversion);
-        settings_save();
-        put_text("inform: adopted\n");
+        adopted(new_key);
         next = uptime + 1;
         return;
     }
@@ -438,6 +468,12 @@ static void result(uint8_t r)
     put_char('\n');
 }
 
+static void unreadable(void)
+{
+    put_text("inform: unreadable answer\n");
+    result(INFORM_REFUSED);
+}
+
 static void hear(void)
 {
     __xdata uint8_t *h = buffer;
@@ -459,13 +495,16 @@ static void hear(void)
     if (!*h) return;
     h += 4;
     len = client_got - (uint16_t)(h - buffer);
-    if (len < HEAD + GCM_TAG || memcmp(h, "TNBU", 4) || get16(h + 14) != 9 || get16(h + 36) || get16(h + 38) != len - HEAD ||
-        !gcm_open(key, h, h + HEAD, len - HEAD - GCM_TAG)) {
-        put_text("inform: unreadable answer\n");
-        result(INFORM_REFUSED);
+    if (len < HEAD + GCM_TAG || memcmp(h, "TNBU", 4) || get16(h + 14) != 9 || get16(h + 36) || get16(h + 38) != len - HEAD) {
+        unreadable();
         return;
     }
     len -= HEAD + GCM_TAG;
+    gcm_start(key, h + 16, 16, h, HEAD);
+    if (!gcm_open(h + HEAD, len)) {
+        unreadable();
+        return;
+    }
     memmove(buffer, h + HEAD, len);
     buffer[len] = 0;
     result(settings.adopted ? INFORM_CONNECTED : INFORM_PENDING);
@@ -516,7 +555,7 @@ void inform_poll(void)
         if (client_state == CLIENT_DONE) hear();
         else result(INFORM_FAILED);
         client_state = CLIENT_IDLE;
-    } else if (get32(my_ip) && uptime >= next) {
+    } else if (get32(my_ip) && uptime >= next && !tls_busy) {
         next = uptime + 15;
         send();
     }

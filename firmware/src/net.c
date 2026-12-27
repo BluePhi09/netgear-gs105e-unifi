@@ -10,6 +10,7 @@
 #include "net.h"
 #include "settings.h"
 #include "switch.h"
+#include "tls.h"
 
 __xdata uint8_t my_mac[6];
 __xdata uint8_t my_ip[4];
@@ -316,23 +317,43 @@ static void dhcp_in(uint16_t len)
 
 // --- TCP ---
 
+#define HTTP 80
+#define TLS 22                  // where UniFi's controllers connect to, not SSH
 enum { TCP_LISTEN, TCP_SYN_SEEN, TCP_OPEN };
 #define PATIENCE 10             // seconds a connection may stay quiet
+#define PATIENCE_TLS 60         // there the switch has to calculate in between
 
-static __xdata uint8_t tcp_state, tcp_mac[6], tcp_ip[4], tcp_tries;
-static __xdata uint16_t tcp_port, tcp_mss, tcp_sent_at, tcp_left, tcp_segment, tcp_window;
-static __xdata uint32_t tcp_seq, tcp_ack, tcp_heard;      // our next byte that is not confirmed; theirs that is expected
-static __xdata bool tcp_fin_sent, tcp_got_data, tcp_answered;
-static const __xdata uint8_t *__xdata tcp_data;
+// One connection for each of the two servers. The one that is worked on is in `tcp`, the other one waits.
+typedef struct {
+    uint16_t server;            // our port
+    uint8_t state, mac[6], ip[4], tries;
+    uint16_t port, mss, sent_at, left, segment, window;
+    uint32_t seq, ack, heard;   // our next byte that is not confirmed; theirs that is expected
+    bool fin_sent, got_data, answered, close;
+    const __xdata uint8_t *data;
+} tcp_t;
+static __xdata tcp_t tcp, waiting;
+
+static void tcp_use(uint16_t server)
+{
+    __xdata uint8_t *a = (__xdata uint8_t *)&tcp, *b = (__xdata uint8_t *)&waiting;
+    uint8_t n, v;
+    if (tcp.server == server) return;
+    for (n = sizeof tcp; n--;) {
+        v = *a;
+        *a++ = *b;
+        *b++ = v;
+    }
+}
 
 static void tcp_send(uint8_t flags, uint16_t len)
 {
     __xdata uint8_t *t = tx_frame + L4;
     uint8_t header = 20;
-    put16(t, 80);
-    put16(t + 2, tcp_port);
-    put32(t + 4, tcp_seq);
-    put32(t + 8, tcp_ack);
+    put16(t, tcp.server);
+    put16(t + 2, tcp.port);
+    put32(t + 4, tcp.seq);
+    put32(t + 8, tcp.ack);
     if (flags & SYN) {
         t[20] = 2;
         t[21] = 4;
@@ -343,35 +364,77 @@ static void tcp_send(uint8_t flags, uint16_t len)
     t[13] = flags;
     put16(t + 14, MSS);
     put32(t + 16, 0);
-    if (len) memcpy(t + header, tcp_data, len);
-    send_ip(tcp_mac, tcp_ip, 6, len + header);
+    if (len) memcpy(t + header, tcp.data, len);
+    send_ip(tcp.mac, tcp.ip, 6, len + header);
 }
 
 // Send, or send again, what comes next.
 static void tcp_push(void)
 {
-    tcp_sent_at = ticks;
-    if (tcp_state == TCP_SYN_SEEN) {
+    tcp.sent_at = ticks;
+    if (tcp.state == TCP_SYN_SEEN) {
         tcp_send(SYN | ACK, 0);
         return;
     }
-    tcp_segment = tcp_left < tcp_mss ? tcp_left : tcp_mss;
-    if (tcp_segment > tcp_window) tcp_segment = tcp_window ? tcp_window : 1;
-    tcp_fin_sent = tcp_segment == tcp_left;
-    tcp_send(tcp_fin_sent ? ACK | PSH | FIN : ACK, tcp_segment);
+    tcp.segment = tcp.left < tcp.mss ? tcp.left : tcp.mss;
+    if (tcp.segment > tcp.window) tcp.segment = tcp.window ? tcp.window : 1;
+    tcp.fin_sent = tcp.close && tcp.segment == tcp.left;
+    tcp_send(tcp.fin_sent ? ACK | PSH | FIN : tcp.segment == tcp.left ? ACK | PSH : ACK, tcp.segment);
+}
+
+static void say(const __xdata uint8_t *data, uint16_t len, bool close)
+{
+    if (tcp.state != TCP_OPEN || tcp.answered) return;
+    tcp.answered = true;
+    tcp.close = close;
+    tcp.data = data;
+    tcp.left = len;
+    tcp.tries = 0;
+    tcp_push();
+}
+
+static void drop(void)
+{
+    if (tcp.state != TCP_LISTEN) tcp_send(RST | ACK, 0);
+    tcp.state = TCP_LISTEN;
 }
 
 void tcp_answer(const __xdata uint8_t *data, uint16_t len)
 {
-    if (tcp_state != TCP_OPEN || tcp_answered) return;
-    tcp_answered = true;
-    tcp_data = data;
-    tcp_left = len;
-    tcp_tries = 0;
-    tcp_push();
+    tcp_use(HTTP);
+    say(data, len, true);
 }
 
-bool tcp_idle(void) { return tcp_state == TCP_LISTEN; }
+bool tcp_idle(void)
+{
+    tcp_use(HTTP);
+    return tcp.state == TCP_LISTEN;
+}
+
+void tls_say(const __xdata uint8_t *data, uint16_t len, bool close) __banked
+{
+    tcp_use(TLS);
+    if (tcp.answered && !tcp.fin_sent) drop();       // something is still under way, and there is no room for more
+    say(data, len, close);
+}
+
+bool tls_connected(void) __banked
+{
+    tcp_use(TLS);
+    return tcp.state != TCP_LISTEN;
+}
+
+void tls_drop(void) __banked
+{
+    tcp_use(TLS);
+    drop();
+}
+
+void tls_peer(__xdata uint8_t *ip) __banked
+{
+    tcp_use(TLS);
+    memcpy(ip, tcp.ip, 4);
+}
 
 void tcp_refuse(uint16_t len)
 {
@@ -398,12 +461,13 @@ static void tcp_in(uint16_t len)
     bool ours;
     if (len < 20 || header < 20 || header > len || !same(rx_frame + IP_DST, my_ip, 4)) return;
     data = len - header;
-    ours = tcp_state != TCP_LISTEN && get16(t) == tcp_port && same(rx_frame + IP_SRC, tcp_ip, 4);
+    if (get16(t + 2) == HTTP || get16(t + 2) == TLS) tcp_use(get16(t + 2));
+    ours = tcp.state != TCP_LISTEN && get16(t) == tcp.port && same(rx_frame + IP_SRC, tcp.ip, 4);
     if (client_local && get16(t + 2) == client_local) {
         client_in(len);
         return;
     }
-    if (get16(t + 2) != 80) {
+    if (get16(t + 2) != tcp.server) {
         tcp_refuse(data);
         return;
     }
@@ -413,102 +477,106 @@ static void tcp_in(uint16_t len)
     if ((flags & (SYN | ACK | RST)) == SYN) {
         // Browsers open connections ahead and say nothing on them. Such a one gives way; a busy one does not, and the
         // caller tries again after a second.
-        if (!ours && tcp_state != TCP_LISTEN && tcp_got_data) return;
-        memcpy(tcp_mac, rx_frame + 6, 6);
-        memcpy(tcp_ip, rx_frame + IP_SRC, 4);
-        tcp_port = get16(t);
-        tcp_ack = seq + 1;
-        tcp_seq = (uint32_t)ticks << 16 ^ uptime << 8 ^ tcp_port;
-        tcp_window = get16(t + 14);
-        tcp_mss = 536;
+        if (!ours && tcp.state != TCP_LISTEN && tcp.got_data) return;
+        if (tcp.server == TLS && !tls_ready) {
+            tcp_refuse(data);
+            return;
+        }
+        memcpy(tcp.mac, rx_frame + 6, 6);
+        memcpy(tcp.ip, rx_frame + IP_SRC, 4);
+        tcp.port = get16(t);
+        tcp.ack = seq + 1;
+        tcp.seq = (uint32_t)ticks << 16 ^ uptime << 8 ^ tcp.port;
+        tcp.window = get16(t + 14);
+        tcp.mss = 536;
         for (i = 20; i + 3 < header && t[i];) {
             if (t[i] == 1) { i++; continue; }
-            if (t[i] == 2) tcp_mss = get16(t + i + 2);
+            if (t[i] == 2) tcp.mss = get16(t + i + 2);
             if (t[i + 1] < 2 || t[i + 1] > 40) break;    // more than a header holds: `i` would wrap, and this never end
             i += t[i + 1];
         }
-        if (tcp_mss > MSS) tcp_mss = MSS;
-        if (tcp_mss < 64) tcp_mss = 64;
-        tcp_state = TCP_SYN_SEEN;
-        tcp_got_data = tcp_answered = tcp_fin_sent = false;
-        tcp_left = tcp_segment = 0;
-        tcp_tries = 0;
-        tcp_heard = uptime;
+        if (tcp.mss > MSS) tcp.mss = MSS;
+        if (tcp.mss < 64) tcp.mss = 64;
+        tcp.state = TCP_SYN_SEEN;
+        tcp.got_data = tcp.answered = tcp.fin_sent = false;
+        tcp.left = tcp.segment = 0;
+        tcp.tries = 0;
+        tcp.heard = uptime;
         tcp_push();
         return;
     }
     if (!ours) {
         // Their side of the connection that was over for us before it was for them
-        if (tcp_state == TCP_LISTEN && flags & FIN && get16(t) == tcp_port && same(rx_frame + IP_SRC, tcp_ip, 4)) {
-            tcp_ack = seq + data + 1;
+        if (tcp.state == TCP_LISTEN && flags & FIN && get16(t) == tcp.port && same(rx_frame + IP_SRC, tcp.ip, 4)) {
+            tcp.ack = seq + data + 1;
             tcp_send(ACK, 0);
         } else tcp_refuse(data);
         return;
     }
     if (flags & RST) {
-        if (seq == tcp_ack) tcp_state = TCP_LISTEN;
+        if (seq == tcp.ack) tcp.state = TCP_LISTEN;
         return;
     }
     if (!(flags & ACK)) return;
-    tcp_heard = uptime;
-    tcp_window = get16(t + 14);
+    tcp.heard = uptime;
+    tcp.window = get16(t + 14);
 
-    if (tcp_state == TCP_SYN_SEEN) {
-        if (ack != tcp_seq + 1) return;
-        tcp_seq++;
-        tcp_state = TCP_OPEN;
+    if (tcp.state == TCP_SYN_SEEN) {
+        if (ack != tcp.seq + 1) return;
+        tcp.seq++;
+        tcp.state = TCP_OPEN;
         guard_connected();
-        http_open();
-    } else if (tcp_answered && ack != tcp_seq) {
-        uint32_t confirmed = ack - tcp_seq;
-        if (confirmed > (uint32_t)tcp_segment + tcp_fin_sent) return;       // never sent
-        tcp_tries = 0;
-        if (confirmed > tcp_segment) {       // our end of it is done
-            tcp_seq = ack;
-            tcp_state = TCP_LISTEN;
+        if (tcp.server == TLS) tls_open();
+        else http_open();
+    } else if (tcp.answered && ack != tcp.seq) {
+        uint32_t confirmed = ack - tcp.seq;
+        if (confirmed > (uint32_t)tcp.segment + tcp.fin_sent) return;       // never sent
+        tcp.tries = 0;
+        if (confirmed > tcp.segment) {       // our end of it is done
+            tcp.seq = ack;
+            tcp.state = TCP_LISTEN;
             if (flags & FIN || data) {
-                tcp_ack = seq + data + (flags & FIN ? 1 : 0);
+                tcp.ack = seq + data + (flags & FIN ? 1 : 0);
                 tcp_send(ACK, 0);
             }
             return;
         }
-        tcp_seq = ack;
-        tcp_data += (uint16_t)confirmed;
-        tcp_left -= (uint16_t)confirmed;
-        tcp_push();
+        tcp.seq = ack;
+        tcp.data += (uint16_t)confirmed;
+        tcp.left -= (uint16_t)confirmed;
+        if (tcp.left || tcp.close) tcp_push();
+        else tcp.answered = false;
     }
 
-    if (seq != tcp_ack) {
+    if (seq != tcp.ack) {
         if (data || flags & FIN) tcp_send(ACK, 0);      // seen already, or one before it was lost
         return;
     }
     if (data) {
-        tcp_ack += data;
-        tcp_got_data = true;
-        if (!tcp_answered) http_data(t + header, data);
+        tcp.ack += data;
+        tcp.got_data = true;
+        if (tcp.server == TLS) tls_data(t + header, data);
+        else if (!tcp.answered) http_data(t + header, data);
     }
     if (flags & FIN) {
-        tcp_ack++;
-        if (!tcp_answered) {                 // they left without a whole request
-            tcp_answered = true;
-            tcp_left = 0;
-            tcp_push();
+        tcp.ack++;
+        if (!tcp.answered) {                 // they left, and nothing is on its way to them
+            say(0, 0, true);
             return;
         }
     }
-    if ((data || flags & FIN) && !(tcp_answered && tcp_sent_at == ticks)) tcp_send(ACK, 0);
+    if ((data || flags & FIN) && !(tcp.answered && tcp.sent_at == ticks)) tcp_send(ACK, 0);
 }
 
 static void tcp_poll(void)
 {
-    if (tcp_state == TCP_LISTEN) return;
-    if (uptime - tcp_heard > PATIENCE || tcp_tries > 6) {
-        tcp_send(RST | ACK, 0);
-        tcp_state = TCP_LISTEN;
+    if (tcp.state == TCP_LISTEN) return;
+    if (uptime - tcp.heard > (tcp.server == TLS ? PATIENCE_TLS : PATIENCE) || tcp.tries > 6) {
+        drop();
         return;
     }
-    if ((tcp_state == TCP_SYN_SEEN || tcp_answered) && (uint16_t)(ticks - tcp_sent_at) > ((uint16_t)TICKS_PER_SECOND / 2) << tcp_tries) {
-        tcp_tries++;
+    if ((tcp.state == TCP_SYN_SEEN || tcp.answered) && (uint16_t)(ticks - tcp.sent_at) > ((uint16_t)TICKS_PER_SECOND / 2) << tcp.tries) {
+        tcp.tries++;
         tcp_push();
     }
 }
@@ -540,6 +608,8 @@ void net_start(void)
         for (i = 0; i < 6; i++) my_mac[i] = spare[i];
         put_text("mac: none in the flash, using 02:47:53:31:30:35\n");
     }
+    tcp.server = HTTP;
+    waiting.server = TLS;
     dhcp_id = get32(my_mac + 2);
     dhcp_next = 2;                           // the ports need a moment to come up
 }
@@ -568,6 +638,10 @@ void net_poll(void)
         time_poll();
     }
     tcp_poll();
+    if (waiting.state != TCP_LISTEN) {
+        tcp_use(waiting.server);
+        tcp_poll();
+    }
     client_poll();
     dns_poll();
     discover_poll();

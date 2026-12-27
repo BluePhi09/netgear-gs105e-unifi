@@ -19,6 +19,9 @@ firmware writes to the chip is only checked for the right value in the right reg
 | Error counters | names from Linux's driver for this chip family | rarely: they count damaged frames |
 | Coming back from the bootloader without an upload | the emulator; Netgear's firmware enters it the same way | the page's last button, then switch off and on |
 | The reset button | Netgear's firmware reads pin 1 | hold it for 5 seconds |
+| Code in bank 4 | Netgear's firmware has more banks than one, too | the page: its text is there |
+| How long a controller waits for the TLS handshake | cycles counted in the emulator, [adoption.md](adoption.md) | `openssl s_client -connect <switch>:22`, before it is adopted |
+| Random numbers from when packets come | the timer; the emulator's says nothing about the real one | not at all |
 
 ## Two kinds of GS105Ev2
 
