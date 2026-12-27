@@ -209,9 +209,25 @@ static void native(uint8_t port, uint8_t slot, uint16_t id)
     reg_write(reg, port & 1 ? (v & 0x00FF) | (uint16_t)slot << 8 : (v & 0xFF00) | slot);
 }
 
+// What network_apply() changes for VLANs, as it was at the start: the ports' native VLANs, the check of what comes in,
+// tags on the way out, and the slots of native(). Switching VLANs off is not enough: with these left as they were the
+// real chip lost what this processor sent or was sent, until a restart.
+#define KEPT 36
+static __xdata uint16_t kept[KEPT];
+
+static uint16_t kept_at(uint8_t i)
+{
+    if (i < 4) return 0x0700 + i;
+    if (i < 6) return 0x07A9 - 4 + i;
+    if (i < 12) return 0x000E + ((uint16_t)(i == 11 ? CPU_PORT : i - 6) << 5);
+    return 0x0728 - 12 + i;
+}
+
 void network_start(void)
 {
+    static __xdata uint8_t k;
     uint16_t id;
+    for (k = 0; k < KEPT; k++) kept[k] = reg_read(kept_at(k));
     reg_clear(0x07A8, 1);
     for (id = 0; id < 4096; id++) {
         entry(id, 0, 0);
@@ -290,7 +306,10 @@ void network_apply(const __xdata network_t *n)
         reg_write(0x07AA, 0);
         reg_write(0x07A9, ALL_PORTS | CPU);       // a port may only send into VLANs it is in
         reg_set(0x07A8, 1);
-    } else reg_clear(0x07A8, 1);
+    } else {
+        reg_clear(0x07A8, 1);
+        for (k = 0; k < KEPT; k++) reg_write(kept_at(k), kept[k]);
+    }
     for (v = 0; v < VLANS; v++) {
         for (k = 0; k < n->count; k++)
             if (n->vlan[k].id == used[v]) break;

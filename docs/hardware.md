@@ -66,8 +66,9 @@ A build with `EXTRA=-DPROBE` answers `GET /probe` with what it measured. On a sw
 - The page's "Install other firmware" leads to the bootloader at the switch's own address, and an upload there works.
 - UniFi OS Server asks for devices on UDP port 10001 about every ten seconds. The switch takes it for its controller 9
   seconds after the start, and is adopted by it.
-- **Open:** after it was removed in UniFi, it did not answer any more until it was unplugged. It came back unadopted, so
-  the command had arrived and was saved.
+- Switching VLANs off in `0x07A8` is not enough. With the native VLANs, the check of what comes in (`0x07A9`) and the
+  ports' tag rules left as they were, no DHCP answer reached the switch until it was restarted; the emulator shows
+  nothing of it. Which of them does it was not looked for: all go back to what they were at the start.
 - Chip number `0x6367`. Settings are written and read back; a restart keeps them.
 
 ## Seen on the real switch, with Netgear's firmware

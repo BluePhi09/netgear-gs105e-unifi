@@ -380,6 +380,25 @@ class Adoption(unittest.TestCase):
             c.until("being forgotten", lambda default, m: default)
             self.assertEqual(reach(a, b"flat again"), [0, 0])
 
+    def test_forgetting_leaves_no_vlans_in_the_chip(self):
+        """The real chip goes on acting on some of these with VLANs switched off; the emulator does not."""
+        c = self.c
+        trace = Trace(self)
+        slots = range(0x0728, 0x0740)
+        at = [*range(0x0700, 0x0704), 0x07A9, 0x07AA, *(0x000E + (p << 5) for p in (0, 1, 2, 3, 4, 7)), *slots]
+        now = lambda: {a: v for a, v in trace.registers().items() if a in at}  # noqa: E731
+        with Switch(flash()) as s:
+            self.adopt(s)
+            fresh = now()
+            self.assertEqual(len(fresh), len(at))
+            c.queue.append(c.setparam("2" * 16, system_cfg=VLANS))
+            c.until("VLANs", lambda _, m: m["cfgversion"] == "2" * 16)
+            self.assertNotEqual(now(), fresh)
+            c.queue.append(c.message("setdefault"))
+            c.until("being forgotten", lambda default, m: default)
+            self.assertEqual(now(), fresh)
+            self.assertEqual(trace.registers()[0x07A8] & 1, 0)
+
     def test_port_settings(self):
         c = self.c
         trace = Trace(self)
