@@ -56,13 +56,12 @@ Flex Mini does, and on *Adopt* the controller connects to it. How that works, an
 The switch also looks for a controller itself and reports to it, which works with one in another network, too. It looks
 in this order:
 
-1. an address set on the switch's page
-2. the address the DHCP server names (option 43)
-3. the name `unifi`
-4. whoever asks for UniFi devices on the same network (UDP port 10001), as UniFi OS Server does every ten seconds
-5. the gateway
+1. the address the DHCP server names (option 43)
+2. the name `unifi`
+3. whoever asks for UniFi devices on the same network (UDP port 10001), as UniFi OS Server does every ten seconds
+4. the gateway
 
-For a self-hosted Network application in another network use one of the first three.
+For a self-hosted Network application in another network use one of the first two.
 
 UniFi names devices after its own list of models, which has no Netgear switch in it, so it always says *USW Flex Mini* at
 first. Rename it in the device's settings in UniFi, to *Netgear GS105Ev2* for example. The picture stays the Flex Mini's.

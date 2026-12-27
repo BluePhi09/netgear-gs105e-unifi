@@ -112,15 +112,11 @@ def switch(told=False):
     docker("rm", "-f", SWITCH, check=False)
     (DIR / "flash.bin").write_bytes(flash() * 2)
     script = ("python3 -u /repo/emulator/tap.py 192.168.0.10/24 4001 4000 & sleep 1; "
-              "sleep infinity | RTL51_ONE_HOST=1 /cache/rtl51-gs105e boot -http 127.0.0.1:8081 -port 2=127.0.0.1:4000,peer=127.0.0.1:4001 "
+              f"sleep infinity | RTL51_CONTROLLER={'192.168.0.10' if told else ''} RTL51_ONE_HOST=1 /cache/rtl51-gs105e boot -http 127.0.0.1:8081 -port 2=127.0.0.1:4000,peer=127.0.0.1:4001 "
               + "".join(f"-port {p}=127.0.0.1:40{p}0,peer=127.0.0.1:40{p}1 " for p in (3, 4, 5)) + "/cache/lab/flash.bin")
     docker("run", "-d", "--name", SWITCH, "--network", f"container:{UNIFI}", "--cap-add", "NET_ADMIN", "--device", "/dev/net/tun",
            "-v", f"{ROOT}:/repo:ro", "-v", f"{(ROOT / '.cache').resolve()}:/cache:ro", PYTHON, "sh", "-c", script)
     wait("switch", lambda: "dhcp: address" in log(), 90)
-    if not told:
-        return
-    tell = "import urllib.request as u; print(u.urlopen(u.Request('http://127.0.0.1:8081/controller/192.168.0.10', b'', {'X-GS105E': '1'}), timeout=30).read())"
-    print(docker("exec", SWITCH, "python3", "-c", tell).strip())
 
 
 def log():

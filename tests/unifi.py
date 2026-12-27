@@ -10,6 +10,7 @@ import os
 import pathlib
 import random
 import re
+import select
 import socket
 import ssl
 import struct
@@ -42,7 +43,7 @@ tap = subprocess.Popen([sys.executable, ROOT / "emulator/tap.py", "192.168.0.10/
 tap.stdout.readline()
 os.environ["RTL51_ONE_HOST"] = "1"
 os.environ["RTL51_PORT"] = "2=127.0.0.1:4000,peer=127.0.0.1:4001 " + " ".join(f"{p}=127.0.0.1:40{p}0,peer=127.0.0.1:40{p}1" for p in (3, 4, 5))
-from emulator import LABEL, Switch, flash, login  # noqa: E402
+from emulator import LABEL, Switch, change, flash, login  # noqa: E402
 from port22 import Announcements, hangs_up, knock, order  # noqa: E402
 
 DEFAULT = bytes.fromhex("ba86f2bbe107c7c57eb5f2690775c712")
@@ -283,9 +284,14 @@ class Adoption(unittest.TestCase):
         self.addCleanup(self.c.close)
         self.addCleanup(lambda: self.assertEqual(self.c.errors, []))
 
+    def told(self):
+        """The DHCP server names the controller. Has to come before the start."""
+        os.environ["RTL51_CONTROLLER"] = "192.168.0.10"
+        self.addCleanup(os.environ.pop, "RTL51_CONTROLLER", None)
+
     def start(self, s):
         s.up()
-        self.assertEqual(s.http("POST", "/controller/192.168.0.10", headers={"X-GS105E": "1"})[0], 200)
+        self.assertEqual(json.loads(s.http("GET", "/status")[1])["controller"], "192.168.0.10")
 
     def adopt(self, s):
         self.start(s)
@@ -295,6 +301,7 @@ class Adoption(unittest.TestCase):
         return self.c.until("adoption", lambda d, m: not d and m["cfgversion"] == "1" * 16)
 
     def test_adoption_config_and_forget(self):
+        self.told()
         c = self.c
         with Switch(flash()) as s:
             said = self.adopt(s)
@@ -326,6 +333,7 @@ class Adoption(unittest.TestCase):
             self.assertTrue(said["default"])
 
     def test_before_adoption_only_a_key_counts(self):
+        self.told()
         c = self.c
         with Switch(flash()) as s:
             self.start(s)
@@ -336,6 +344,7 @@ class Adoption(unittest.TestCase):
             self.assertEqual(s.log().count("Loader start"), 1)
 
     def test_vlans_and_ports(self):
+        self.told()
         c = self.c
         a, b, d = ports = [Port(n) for n in (3, 4, 5)]
         self.addCleanup(lambda: [p.s.close() for p in ports])
@@ -384,6 +393,7 @@ class Adoption(unittest.TestCase):
 
     def test_forgetting_leaves_no_vlans_in_the_chip(self):
         """The real chip goes on acting on some of these with VLANs switched off; the emulator does not."""
+        self.told()
         c = self.c
         trace = Trace(self)
         slots = range(0x0728, 0x0740)
@@ -402,6 +412,7 @@ class Adoption(unittest.TestCase):
             self.assertEqual(trace.registers()[0x07A8] & 1, 0)
 
     def test_port_settings(self):
+        self.told()
         c = self.c
         trace = Trace(self)
         a, b, d = ports = [Port(n) for n in (3, 4, 5)]
@@ -485,6 +496,7 @@ switch.port.4.stormctrl.ucast=9000
                 self.assertEqual(c.until("an inform", lambda _, m: True)["cfgversion"], "5" * 16)
 
     def test_lights(self):
+        self.told()
         c = self.c
         trace = Trace(self)
         with Switch(flash()) as s:
@@ -530,6 +542,7 @@ switch.port.4.stormctrl.ucast=9000
             self.assertGreater(uptime() - began, 8)
 
     def test_neighbors(self):
+        self.told()
         c = self.c
         a, b, d = ports = [Port(n) for n in (3, 4, 5)]
         self.addCleanup(lambda: [p.s.close() for p in ports])
@@ -574,6 +587,7 @@ switch.port.4.stormctrl.ucast=9000
             self.assertTrue(any(b" bpdu" in f for f in d.frames(2)))
 
     def test_fixed_address(self):
+        self.told()
         c = self.c
         fixed = "netconf.1.ip={}\nnetconf.1.netmask=255.255.255.0\nroute.1.gateway=192.168.0.1\n"
         with Switch(flash()) as s:
@@ -753,6 +767,7 @@ switch.port.4.stormctrl.ucast=9000
             self.assertEqual(s.log().count("Loader start"), 1)
 
     def test_a_key_by_inform_while_a_connection_is_open(self):
+        self.told()
         c = self.c
         with Switch(flash()) as s:
             self.start(s)
@@ -814,6 +829,7 @@ switch.port.4.stormctrl.ucast=9000
             self.assertEqual(json.loads(s.http("GET", "/status")[1])["controller"], "192.168.0.1")
 
     def test_damaged_packets(self):
+        self.told()
         c = self.c
         r = random.Random(105)
         a = Port(3)
@@ -853,6 +869,7 @@ switch.port.4.stormctrl.ucast=9000
             c.until("another inform", lambda _, m: m["uptime"] > said["uptime"], 90)
 
     def test_a_config_that_locks_it_out_is_undone(self):
+        self.told()
         c = self.c
         for bad in ("switch.vlan.1.port.2.mode=exclude\n", "switch.port.2.status=disabled\n"):
             with self.subTest(bad):
@@ -863,17 +880,18 @@ switch.port.4.stormctrl.ucast=9000
                     c.queue.append(c.setparam("e" * 16, system_cfg=VLANS + bad))
                     s.wait("network: VLANs 02")
                     # While it is on trial, nothing is saved: a save would keep it for the next start
-                    self.assertEqual(s.http("POST", "/controller/192.168.0.10", headers={"X-GS105E": "1"})[0], 409)
+                    self.assertEqual(change(s, LABEL), 409)
                     s.wait("back to the old one", seconds=300)
                     self.assertEqual(c.until("an inform", lambda _, m: True, 90)["cfgversion"], "1" * 16)
                     self.assertNotIn("the new network works", s.log())
-                    self.assertEqual(s.http("POST", "/controller/192.168.0.10", headers={"X-GS105E": "1"})[0], 200)
+                    self.assertEqual(change(s, LABEL), 200)
                 with Switch(s.flash) as s:
                     self.assertEqual(c.until("an inform after a restart", lambda _, m: True, 90)["cfgversion"], "1" * 16)
                     self.assertIn("network: VLANs 00", s.log())
 
     def test_a_slow_request_gets_its_own_answer(self):
         """While it trickles in, the switch reports to the controller, and writes that text with the same tools."""
+        self.told()
         c = self.c
         with Switch(flash()) as s:
             self.adopt(s)
@@ -894,6 +912,24 @@ switch.port.4.stormctrl.ucast=9000
             self.assertEqual(head.split(b"\r\n")[0], b"HTTP/1.0 200 OK")
             self.assertEqual(json.loads(body)["mac"], "02:00:00:00:01:05")
             self.assertNotIn(KEY, answer)
+
+    def test_two_requests_at_once(self):
+        """The page asks for the state every three seconds, also in the moment when somebody presses a button."""
+        ask = lambda path: f"GET {path} HTTP/1.0\r\nAuthorization: {login(LABEL)['Authorization']}\r\n\r\n".encode()  # noqa: E731
+        with Switch(flash()) as s:
+            s.up()
+            for _ in range(10):
+                with socket.create_connection(("192.168.0.239", 80), timeout=20) as first, socket.socket() as second:
+                    second.settimeout(20)
+                    second.setblocking(False)
+                    second.connect_ex(("192.168.0.239", 80))     # before the first one has said anything
+                    time.sleep(0.002)
+                    first.sendall(ask("/nothing"))
+                    self.assertIn(b" 404 ", first.recv(100))
+                    second.settimeout(20)
+                    select.select([], [second], [], 20)
+                    second.sendall(ask("/status"))
+                    self.assertIn(b" 200 ", second.recv(100))
 
     def test_tcp_options_that_lead_in_circles(self):
         """An option 255 bytes long took the place in the header back to where it had been, for ever."""
@@ -931,6 +967,7 @@ switch.port.4.stormctrl.ucast=9000
 
     def test_the_bootloader_can_be_reached_whatever_is_set(self):
         """The page is asked for through port 1, which UniFi has switched off, and the switch lives in VLAN 30."""
+        self.told()
         c = self.c
         with tempfile.TemporaryDirectory() as d:
             press = pathlib.Path(d) / "press"
@@ -952,6 +989,7 @@ switch.port.4.stormctrl.ucast=9000
 
     def test_a_refused_config_is_tried_again(self):
         """Perhaps only the controller was away. With a firmware that waits seconds instead of minutes."""
+        self.told()
         c = self.c
         with tempfile.TemporaryDirectory() as d:
             subprocess.run(["make", "-C", ROOT / "firmware", f"B={d}", "EXTRA=-DTRIAL=25 -DPAUSE=20"], check=True, stdout=subprocess.DEVNULL)
@@ -975,6 +1013,7 @@ switch.port.4.stormctrl.ucast=9000
             c.until("the new one", lambda _, m: m["cfgversion"] == "e" * 16)
 
     def test_lost_packets(self):
+        self.told()
         c = self.c
         LOSS.touch()
         self.addCleanup(LOSS.unlink)
@@ -989,6 +1028,7 @@ switch.port.4.stormctrl.ucast=9000
             self.assertNotIn("back to the old", s.log())
 
     def test_reset_button(self):
+        self.told()
         c = self.c
         port = Port(3)
         self.addCleanup(port.s.close)

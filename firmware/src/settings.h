@@ -11,7 +11,7 @@
 typedef struct {
     uint8_t magic[4];
     uint32_t number;               // the higher one of the two copies counts
-    uint8_t controller[4];         // zeros: the DHCP server's word for it, else the gateway
+    uint8_t controller[4];         // the one that adopted the switch, or zeros: see inform_controller()
     bool adopted;
     uint8_t key[16];
     uint8_t cfgversion[17];        // text

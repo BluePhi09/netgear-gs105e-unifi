@@ -81,7 +81,7 @@ index 389f21a..f2ffed1 100644
  		info.ExpectedChipID = uint32(chip.IDRTL8367C)
  	} else {
 diff --git a/pkg/netbridge/netbridge.go b/pkg/netbridge/netbridge.go
-index 3385185..a6c824a 100644
+index 3385185..bb6fed8 100644
 --- a/pkg/netbridge/netbridge.go
 +++ b/pkg/netbridge/netbridge.go
 @@ -12,6 +12,7 @@ import (
@@ -111,7 +111,20 @@ index 3385185..a6c824a 100644
  		return nil
  	}
  	ip := eth[14:]
-@@ -1183,6 +1187,8 @@ var keptHeaders = map[string]string{
+@@ -485,7 +489,11 @@ func (b *Bridge) handleSwitchDHCP(eth []byte) []byte {
+ 	binary.BigEndian.PutUint32(outBOOTP[236:240], 0x63825363)
+ 
+ 	// DHCP Options
+-	copy(outBOOTP[240:], []byte{
++	at := 240
++	if c, err := netip.ParseAddr(os.Getenv("RTL51_CONTROLLER")); err == nil && c.Is4() { // UniFi's, as its option 43
++		at += copy(outBOOTP[at:], append([]byte{43, 6, 1, 4}, c.AsSlice()...))
++	}
++	copy(outBOOTP[at:], []byte{
+ 		53, 1, replyType,
+ 		54, 4, serverIP[0], serverIP[1], serverIP[2], serverIP[3],
+ 		51, 4, 0x00, 0x01, 0x51, 0x80, // 86400s lease
+@@ -1183,6 +1191,8 @@ var keptHeaders = map[string]string{
  	"authorization":  "Authorization",
  	"referer":        "Referer",
  	"cookie":         "Cookie",

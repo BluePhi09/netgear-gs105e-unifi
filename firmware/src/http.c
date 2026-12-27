@@ -11,7 +11,6 @@
 // GET /             the page
 // GET /status       the ports as JSON
 // POST /restart     POST /bootloader     POST /defaults
-// POST /controller/192.168.1.10          where to report; 0.0.0.0 for automatic
 // POST /password                         X-Password: the new one in base64, or empty for the one on the label
 // The POSTs need the header "X-GS105E: 1", which a page of another site cannot send, and a Host that is an IP address, which
 // a name that such a site points at the switch is not. Everything needs the password, as basic authentication for the
@@ -220,15 +219,10 @@ static void handle(void)
             todo_since = uptime;
             out_text("HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\nRestarting.");
         }
-    } else if (starts(request, "POST /password ") || starts(request, "POST /controller/")) {
+    } else if (starts(request, "POST /password ")) {
         if (!trusted()) {}
         else if (settings_frozen) out_text("HTTP/1.0 409 Conflict\r\n\r\nThe controller's new network settings are on trial. Try again in three minutes.");
-        else if (request[6] == 'p') set_password();
-        else if (!parse_ip(request + 17, settings.controller)) out_text("HTTP/1.0 400 Bad Request\r\n\r\nThat is not an IP address.");
-        else {
-            inform_soon();
-            saved();
-        }
+        else set_password();
     } else out_text("HTTP/1.0 404 Not Found\r\n\r\nnot found");
     tcp_answer(answer, out - answer);
 }

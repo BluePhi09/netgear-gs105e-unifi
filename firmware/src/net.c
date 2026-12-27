@@ -475,9 +475,9 @@ static void tcp_in(uint16_t len)
     ack = get32(t + 8);
 
     if ((flags & (SYN | ACK | RST)) == SYN) {
-        // Browsers open connections ahead and say nothing on them. Such a one gives way; a busy one does not, and the
-        // caller tries again after a second.
-        if (!ours && tcp.state != TCP_LISTEN && tcp.got_data) return;
+        // Browsers open connections ahead and say nothing on them. Such a one gives way after half a second; before that
+        // its request may be on the way. A busy one does not, and the caller tries again after a second.
+        if (!ours && tcp.state != TCP_LISTEN && (tcp.got_data || (uint16_t)(ticks - tcp.sent_at) < TICKS_PER_SECOND / 2)) return;
         if (tcp.server == TLS && !tls_ready) {
             tcp_refuse(data);
             return;

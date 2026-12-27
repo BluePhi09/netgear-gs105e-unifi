@@ -189,7 +189,7 @@ class Firmware(unittest.TestCase):
             s.word = None
             s.up()
             self.assertEqual(s.http("GET", "/")[0], 200)
-            for path in ("/restart", "/bootloader", "/defaults", "/controller/192.168.0.77"):
+            for path in ("/restart", "/bootloader", "/defaults"):
                 self.assertEqual(s.http("POST", path, headers={"X-GS105E": "1"}), (403, b"Set a password first."))
             self.assertEqual(change(s, ""), 400)
             self.assertFalse(json.loads(s.http("GET", "/status")[1])["password"])
@@ -335,26 +335,28 @@ class Firmware(unittest.TestCase):
         """Without an upload the way back is a restart, and nothing is lost."""
         with Switch(flash()) as s:
             s.up()
-            self.assertEqual(s.http("POST", "/controller/192.168.0.77", headers={"X-GS105E": "1"})[0], 200)
+            self.assertEqual(change(s, "mine"), 200)
+            s.word = "mine"
             s.wait("guard: this start is good")
             self.assertEqual(s.http("POST", "/bootloader", headers={"X-GS105E": "1"})[0], 200)
             s.wait("MAC:02.00.00.00.01.05")
             self.assertIn(b"Loader Mode", s.http("GET", "/login.cgi")[1])
         self.assertEqual(image.problems(s.flash), [])
         with Switch(s.flash) as s:                       # switched off and on
+            s.word = "mine"
             s.up()
-            self.assertEqual(json.loads(s.http("GET", "/status")[1])["controller"], "192.168.0.77")
+            self.assertTrue(json.loads(s.http("GET", "/status")[1])["own_password"])
             self.assertEqual(s.http("POST", "/bootloader", headers={"X-GS105E": "1"})[0], 200)
             s.wait("MAC:02.00.00.00.01.05")
             self.assertEqual(s.http("POST", "/reboot.cgi", "", {"Content-Type": "application/x-www-form-urlencoded"})[0], 200)      # its own button
             s.wait("dhcp: address", 2)
-            self.assertEqual(json.loads(s.http("GET", "/status")[1])["controller"], "192.168.0.77")
+            self.assertTrue(json.loads(s.http("GET", "/status")[1])["own_password"])
             # And an update of this firmware keeps the settings
             self.assertEqual(s.http("POST", "/bootloader", headers={"X-GS105E": "1"})[0], 200)
             s.wait("MAC:02.00.00.00.01.05", 2)
             self.assertEqual(self.upload(s, OURS)[0], 200)
             s.wait("dhcp: address", 3, 120)
-            self.assertEqual(json.loads(s.http("GET", "/status")[1])["controller"], "192.168.0.77")
+            self.assertTrue(json.loads(s.http("GET", "/status")[1])["own_password"])
 
     def test_installing_it_through_the_bootloader(self):
         """From Netgear's firmware, with its bootloader told to stay, to ours."""
