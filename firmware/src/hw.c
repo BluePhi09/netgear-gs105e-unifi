@@ -50,7 +50,7 @@ void reg_write(uint16_t reg, uint16_t value)
 void reg_set(uint16_t reg, uint16_t bits) { reg_write(reg, reg_read(reg) | bits); }
 void reg_clear(uint16_t reg, uint16_t bits) { reg_write(reg, reg_read(reg) & ~bits); }
 
-// --- serial line, at the speed the bootloader set (38400) ---
+// --- serial line, at the speed the bootloader set (57600) ---
 
 static void put_char_raw(char c)
 {
@@ -79,19 +79,43 @@ void put_hex(uint8_t v)
 
 // --- time ---
 
+// Timer 0 runs free, 16 bits wide, and a tick is once round. Its overflow flag is of no use: on the real chip `TF0 = 0`
+// leaves it set, unlike in the emulator. So the high byte is watched for starting over.
+static __xdata uint8_t timer_high;
+
 void time_start(void)
 {
     TR0 = 0;
     TMOD = (TMOD & 0xF0) | 1;    // timer 0: 16 bits
     TH0 = TL0 = 0;
-    TF0 = 0;
     TR0 = 1;
 }
 
+#ifdef PROBE
+__xdata uint32_t probe_counts, probe_polls;
+static __xdata uint16_t probe_last;
+#endif
+
 void time_poll(void)
 {
-    if (!TF0) return;
-    TF0 = 0;
+#ifdef PROBE
+    uint8_t h = TH0, l = TL0;
+    uint16_t now;
+    if (h != TH0) {
+        h = TH0;
+        l = TL0;
+    }
+    now = (uint16_t)h << 8 | l;
+    probe_counts += (uint16_t)(now - probe_last);      // right as long as the timer does not wrap between two calls
+    probe_last = now;
+    probe_polls++;
+#endif
+    {
+        uint8_t high = TH0;
+        bool round = high < timer_high;
+        timer_high = high;
+        if (!round) return;
+    }
     ticks++;
     if (++subsecond < TICKS_PER_SECOND) return;
     subsecond = 0;

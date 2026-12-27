@@ -63,6 +63,8 @@ bool switch_start(void)
     put_hex(id);
     put_char('\n');
     if (id != 0x6367 && id != 0x0276 && id != 0x0597) return false;      // Netgear's code treats these three alike
+    // Bits 4 to 6 choose the processor's clock; Netgear's code knows five. All times here are for 62.5 MHz.
+    if ((reg_read(0x1336) & 0x70) != 0x40) put_text("the clock is not 62.5 MHz: time will run wrong\n");
 
     write_all(settings, sizeof settings / sizeof *settings);
     reg_set(0x1D25, 0x0002);

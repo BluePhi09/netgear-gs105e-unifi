@@ -7,7 +7,7 @@
 #include <stdint.h>
 
 #define PORTS 5
-#define TICKS_PER_SECOND 79    // timer 0 at 62.5 MHz / 12 overflows every 12.58 ms
+#define TICKS_PER_SECOND 79    // timer 0 at 62.5 MHz / 12 is once round every 12.58 ms
 
 uint16_t reg_read(uint16_t reg);
 void reg_write(uint16_t reg, uint16_t value);
@@ -22,12 +22,17 @@ extern __xdata uint16_t ticks;       // wraps after 13 minutes
 extern __xdata uint32_t uptime;      // seconds
 void time_start(void);
 void time_poll(void);                // call at least every 12 ms, or time runs slow
+#ifdef PROBE                         // a build that tells what the real chip does: see probe.c
+extern __xdata uint32_t probe_counts, probe_polls;
+#endif
 
 #define FLASH_HEADER 0x1D000UL       // this firmware's header; the bootloader checks it
 #define FLASH_SECTOR 0x1000
 #define FLASH_SETTINGS 0xF8000UL     // two sectors
 #define FLASH_BOOTLOG 0xFA000UL
-#define FLASH_MAC 0xFC000UL
+// Netgear's firmware reads the MAC address here. The switches marked VB have 2 MB of flash; on one with 1 MB the
+// address wraps around to 0xFC000, where the dump of such a switch has it.
+#define FLASH_MAC 0x1FC000UL
 void flash_read(uint32_t from, __xdata uint8_t *to, uint16_t len);
 // Both refuse what is not this firmware's own: its settings and start log, and the checksum of its header.
 bool flash_program_byte(uint32_t at, uint8_t value);   // can only turn ones into zeros

@@ -17,6 +17,10 @@
 // user name. Until one is set it is the last six characters of the serial number on the label; a switch that has no
 // serial number in its flash asks for none.
 
+#ifdef PROBE
+void probe_out(void);
+#endif
+
 #define REQUEST_MAX 2048
 #define ANSWER_MAX 4096
 
@@ -215,6 +219,9 @@ static void handle(void)
         return;
     }
     if (starts(request, "GET / ")) out_text(page);
+#ifdef PROBE
+    else if (starts(request, "GET /probe ")) probe_out();
+#endif
     else if (starts(request, "GET /status ")) status();
     else if (starts(request, "POST /restart ") || starts(request, "POST /bootloader ") || starts(request, "POST /defaults ")) {
         if (trusted()) {
