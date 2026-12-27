@@ -1050,13 +1050,15 @@ switch.port.4.stormctrl.ucast=9000
                 self.assertEqual(s.log().count("back to the defaults"), 1)
                 got = json.loads(s.http("GET", "/status")[1])
                 self.assertIn("network: VLANs 00, ports off 00", s.log().split("back to the defaults")[1])
-                self.assertEqual((got["adopted"], got["controller"]), (False, "192.168.0.1"))
+                self.assertFalse(got["adopted"])
                 press.unlink()
                 time.sleep(2)
                 press.write_text("1")              # and long
                 s.wait("to the bootloader", seconds=60)
                 s.wait("loader start")
             self.assertNotIn(KEY, s.flash)
+            copies = [s.flash[at:at + 12] for at in (0xF8000, 0xF9000) if s.flash[at:at + 4] == b"G5U3"]
+            self.assertEqual([c[8:] for c in copies], [bytes(4)])            # one copy is left, without a controller
 
 
 if __name__ == "__main__":
