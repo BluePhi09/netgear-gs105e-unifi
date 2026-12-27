@@ -3,6 +3,7 @@
 #include "gcm.h"
 #include "guard.h"
 #include "hw.h"
+#include "discover.h"
 #include "dns.h"
 #include "inform.h"
 #include "neighbors.h"
@@ -51,6 +52,7 @@ void inform_controller(__xdata uint8_t *ip)
     const __xdata uint8_t *from = settings.controller;
     if (!get32(from)) from = dhcp_controller;
     if (!get32(from)) from = dns_controller;
+    if (!get32(from)) from = found_controller;
     if (!get32(from)) from = my_gateway;
     memcpy(ip, from, 4);
 }
@@ -177,13 +179,14 @@ static void say(void)
     out_text("]}");
 }
 
+static __xdata uint8_t asked[4];         // where the last packet went
+
 static void send(void)
 {
-    static __xdata uint8_t controller[4];
     __xdata uint8_t *h = buffer + PACKET;
     uint16_t len, head;
-    inform_controller(controller);
-    if (!get32(controller)) return;
+    inform_controller(asked);
+    if (!get32(asked)) return;
     if (settings.adopted) memcpy(key, settings.key, 16);
     else memcpy(key, default_key, 16);
 
@@ -210,14 +213,14 @@ static void send(void)
 
     out_start(buffer, PACKET);
     out_text("POST /inform HTTP/1.0\r\nHost: ");
-    out_ip(controller);
+    out_ip(asked);
     out_text(":8080\r\nUser-Agent: AirControl Agent v1.0\r\nContent-Type: application/x-binary\r\nConnection: close\r\nContent-Length: ");
     out_number(len);
     out_text("\r\n\r\n");
     head = out - buffer;
     h -= head;
     memmove(h, buffer, head);
-    client_start(controller, PORT, h, head + len, buffer, SIZE);
+    client_start(asked, PORT, h, head + len, buffer, SIZE);
     busy = true;
 }
 
@@ -424,6 +427,7 @@ static void obey(void)
 
 static void result(uint8_t r)
 {
+    if (r == INFORM_FAILED || r == INFORM_REFUSED) discover_failed(asked);
     static const __code char *const __code words[] = {"", "no answer", "waiting for adoption", "connected", "refused"};
     if (r == inform_result) return;
     inform_result = r;

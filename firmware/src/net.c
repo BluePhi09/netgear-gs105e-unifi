@@ -1,6 +1,7 @@
 #include <string.h>
 #include "sfr.h"      // before net.h: its IP register gives way to our IP offset
 #include "client.h"
+#include "discover.h"
 #include "dns.h"
 #include "guard.h"
 #include "hw.h"
@@ -520,6 +521,7 @@ static void ip_in(uint16_t len)
     total -= 20;
     if (rx_frame[IP_PROTO] == 17) {
         if (total >= 8 && get16(rx_frame + L4) == 53) dns_in(total);
+        discover_in(total);
         if (total >= 8 && get16(rx_frame + L4 + 2) == 68 && get16(rx_frame + L4) == 67) dhcp_in(total);
         return;
     }
@@ -567,6 +569,7 @@ void net_poll(void)
     tcp_poll();
     client_poll();
     dns_poll();
+    discover_poll();
     lldp_poll();
     if (dhcp_state != DHCP_NOT && uptime >= dhcp_next) dhcp_ask();
     if (all(my_ip, 0, 4) && uptime - dhcp_since >= FALLBACK_AFTER && dhcp_state == DHCP_LOOKING) {

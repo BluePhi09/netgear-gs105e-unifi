@@ -20,13 +20,15 @@ A config that cuts it off from the controller is undone after 150 seconds. The c
 "Getting ready" until the setting is changed. It is tried again after 10 minutes, then 20, up to 21 hours.
 
 Not there: spanning tree and IGMP snooping (a Flex Mini has neither), firmware updates from UniFi (they would be
-Ubiquiti's; the command is ignored), UniFi's own discovery on port 10001, HTTPS. Jumbo frames always pass, whatever the
+Ubiquiti's; the command is ignored), adoption over SSH, HTTPS. Jumbo frames always pass, whatever the
 controller says.
 
 ## The switch without a controller
 
-It looks for its controller at the address the DHCP server names (option 43), then under the name `unifi`, then at the
-gateway. The page at its own address sets another one. The page also shows the ports, restarts the switch, and leads
+It looks for its controller at the address the DHCP server names (option 43), then under the name `unifi`, then in its
+own network, then at the gateway. In its own network it takes who asks for UniFi devices on UDP port 10001, as UniFi OS
+Server does every ten seconds, and asks for a controller itself, which a Network application answers when it is set to be
+discoverable. The page at its own address sets another one. The page also shows the ports, restarts the switch, and leads
 to Netgear's bootloader, where an update or Netgear's own firmware can be uploaded. Without an upload, switching off and
 on leads back, with everything as it was. The bootloader takes over the switch's address, but answers only computers in
 the same network: it knows no way through a router.

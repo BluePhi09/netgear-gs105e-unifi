@@ -569,6 +569,50 @@ switch.port.4.stormctrl.ucast=9000
             self.assertEqual((router.hostnames[0], router.hostnames[-1]), ("gs105e", "Office"))
             c.until("informs again", lambda default, m: not default)
 
+    def test_finds_the_controller_that_asks_for_devices(self):
+        c = self.c
+        phone = Port(3)                                          # an app that asks as well, and is no controller
+        self.addCleanup(phone.s.close)
+        ask = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.addCleanup(ask.close)
+        ask.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        ask.bind(("192.168.0.10", 0))
+        with Switch(flash()) as s:
+            s.up()
+            now = lambda: json.loads(s.http("GET", "/status")[1])["controller"]  # noqa: E731
+            self.assertEqual(now(), "192.168.0.1")
+            phone.raw(udp(phone.mac, b"\xff" * 6, "10.9.8.7", "255.255.255.255", 5000, 10001, b"\1\0\0\0"))
+            time.sleep(1)
+            self.assertEqual(now(), "192.168.0.1")               # not of our network
+            phone.raw(udp(phone.mac, b"\xff" * 6, "192.168.0.77", "255.255.255.255", 5000, 10001, b"\1\0\0\0"))
+            time.sleep(1)
+            self.assertEqual(now(), "192.168.0.77")
+            stop = time.monotonic() + 120
+            while not c.informs and time.monotonic() < stop:
+                ask.sendto(b"\1\0\0\0", ("255.255.255.255", 10001))
+                time.sleep(1)
+            self.assertTrue(c.informs)
+            self.assertEqual(now(), "192.168.0.10")
+            c.adopt = True
+            c.until("adoption", lambda default, m: not default)
+            phone.raw(udp(phone.mac, b"\xff" * 6, "192.168.0.77", "255.255.255.255", 5000, 10001, b"\1\0\0\0"))
+            time.sleep(1)
+            self.assertEqual(now(), "192.168.0.10")              # it stays with the one that adopted it
+
+    def test_asks_for_a_controller(self):
+        c = self.c
+        there = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.addCleanup(there.close)
+        there.bind(("", 10001))
+        there.settimeout(60)
+        with Switch(flash()) as s:
+            s.up()
+            question, who = there.recvfrom(100)
+            self.assertEqual((question, who), (b"\2\x08\0\0", ("192.168.0.239", 10001)))
+            reply = b"\x12\0\4\0\0\0\1" + b"\x13\0\6" + b"\2\0\0\0\x09\1"
+            there.sendto(b"\2\x09" + len(reply).to_bytes(2) + reply, who)
+            c.until("pending", lambda default, m: default)
+
     def test_names_that_lead_out_of_the_network(self):
         os.environ["RTL51_NO_DHCP"] = "1"
         self.addCleanup(os.environ.pop, "RTL51_NO_DHCP")
