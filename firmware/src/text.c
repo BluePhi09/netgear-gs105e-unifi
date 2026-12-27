@@ -102,7 +102,7 @@ bool parse_hex(const __xdata uint8_t *s, __xdata uint8_t *to, uint8_t bytes)
     for (i = 0; i < bytes << 1; i++) {
         c = *s++;
         if (c >= '0' && c <= '9') c -= '0';
-        else if (c >= 'a' && c <= 'f') c -= 'a' - 10;
+        else if ((c | 32) >= 'a' && (c | 32) <= 'f') c = (c | 32) - ('a' - 10);
         else return false;
         v = v << 4 | c;
         if (i & 1) *to++ = v;

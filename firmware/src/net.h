@@ -16,6 +16,7 @@ extern __xdata uint8_t entropy[8];             // stirred by when packets come a
 void net_start(void);
 void net_poll(void);
 void net_address(const __xdata uint8_t *ip, const __xdata uint8_t *netmask, const __xdata uint8_t *gateway);    // zeros: DHCP
+void net_moved(void);                     // we are in another network now: an address from a DHCP server is asked for anew
 void net_hop(const __xdata uint8_t *ip, __xdata uint8_t *hop);     // whom to send to on the way there
 
 // The server on port 80. It calls these:

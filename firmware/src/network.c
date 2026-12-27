@@ -81,13 +81,16 @@ static bool port_line(__xdata network_t *n, uint8_t p)
     else if (last(".duplex=disabled")) half |= bit;
     else if (word(".speed=")) {
         speed = small();
-        rate[p] = speed == 10 ? 1 : speed == 100 ? 2 : speed == 1000 ? 3 : 0;
+        rate[p] = (rate[p] & 0xF0) | (speed == 10 ? 1 : speed == 100 ? 2 : speed == 1000 ? 3 : 0);
     } else if (word(".egress_rate_limit_kbps=")) port->limit = number();
     else if (last(".opmode=mirror")) {
         if (n->mirror_to) return cannot("two mirrors");
         n->mirror_to = p + 1;
     } else if (last(".opmode=aggregate")) return cannot("aggregation");
-    else if (word(".mirror_port=")) rate[p] |= (uint8_t)small() << 4;
+    else if (word(".mirror_port=")) {
+        speed = small();
+        rate[p] = (rate[p] & 0x0F) | (speed > PORTS ? 0xF0 : (uint8_t)speed << 4);       // 15: "this mirror" cannot be done
+    }
     else if (last(".stormctrl.type=level")) percent |= bit;
     else if (word(".stormctrl.bcast=")) {
         port->storms |= 1 << STORM_BROADCAST;
@@ -128,7 +131,8 @@ bool network_parse(const __xdata uint8_t *config, __xdata network_t *n)
             else if (last(".status=disabled")) off[v] = 1;
             else if (word(".mode=")) usual[v] = last("tagged") ? 1 : last("untagged") ? 2 : 0;
             else if (word(".port.")) {
-                p = small() - 1;
+                i = small() - 1;
+                p = i < PORTS ? i : PORTS;          // port 257 is not port 1
                 if (p < PORTS && word(".mode=")) {
                     bit = 1 << p;
                     special[v] |= bit;
@@ -137,8 +141,8 @@ bool network_parse(const __xdata uint8_t *config, __xdata network_t *n)
                 }
             }
         } else if (word("switch.port.")) {
-            p = small() - 1;
-            if (p < PORTS && !port_line(n, p)) return false;
+            i = small() - 1;
+            if (i < PORTS && !port_line(n, (uint8_t)i)) return false;
         } else if (word("switch.managementvlan=")) n->management = small();
         else if (word("netconf.1.ip=")) parse_ip(at, n->ip);
         else if (word("netconf.1.netmask=")) parse_ip(at, n->netmask);
@@ -265,8 +269,12 @@ static void storms(uint8_t p, const __xdata port_t *port)
     }
 }
 
+static __xdata uint16_t in_vlan;        // the VLAN this processor was put in last, 0 for none
+static __xdata bool placed;
+
 void network_apply(const __xdata network_t *n)
 {
+    uint16_t now = n->count ? n->management : 0;
     uint8_t v, k, p, mirror = n->mirror_to ? 1 << (n->mirror_to - 1) : 0;
     if (n->count) {
         for (v = 0; v < n->count; v++) {
@@ -309,6 +317,9 @@ void network_apply(const __xdata network_t *n)
     reg_write(0x0A38, 0);
     reg_write(0x0A36, ALL_PORTS | CPU);           // forget where addresses were
     for (p = 0; p < PORTS; p++) phy(p, n->port[p].link, n->pause >> p & 1, n->off >> p & 1);
+    if (placed && in_vlan != now) net_moved();
+    placed = true;
+    in_vlan = now;
     net_address(n->ip, n->netmask, n->gateway);
 
     put_text("network: VLANs ");
@@ -320,8 +331,13 @@ void network_apply(const __xdata network_t *n)
 
 void network_leave(void)
 {
+    static __xdata uint8_t address[12];
+    bool have = get32(my_ip) != 0;
+    memcpy(address, my_ip, 4);
+    memcpy(address + 4, my_netmask, 4);
+    memcpy(address + 8, my_gateway, 4);
     network_defaults(&settings.network);       // not saved
     lights(LIGHTS_NORMAL);
     network_apply(&settings.network);
-    visit_bootloader();
+    visit_bootloader(have ? address : 0);
 }

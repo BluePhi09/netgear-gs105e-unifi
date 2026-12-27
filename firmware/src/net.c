@@ -144,11 +144,11 @@ static void icmp_in(uint16_t len)
 // --- DHCP ---
 
 enum { DHCP_LOOKING, DHCP_ASKED, DHCP_BOUND, DHCP_RENEWING, DHCP_NOT };
-#define FALLBACK_AFTER 15       // seconds without an answer until the address on the label is used
+#define FALLBACK_AFTER 15       // seconds of looking without an answer until the address on the label is used
 static const __code uint8_t label_ip[4] = {192, 168, 0, 239};
 
 static __xdata uint8_t dhcp_state, dhcp_tries;
-static __xdata uint32_t dhcp_next, dhcp_id, dhcp_ends;
+static __xdata uint32_t dhcp_next, dhcp_id, dhcp_ends, dhcp_since;      // the last: when the looking began
 static __xdata uint8_t dhcp_offer[4], dhcp_server[4];
 
 #define BOOTP (L4 + 8)
@@ -163,15 +163,30 @@ void net_hop(const __xdata uint8_t *ip, __xdata uint8_t *hop)
     memcpy(hop, to, 4);
 }
 
+// Asks from the beginning. An address that was set, or that a DHCP server gave, is dropped; the one on the label stays
+// until there is a better one.
+static void dhcp_look(void)
+{
+    if (from_dhcp || dhcp_state == DHCP_NOT) {
+        memset(my_ip, 0, 4);
+        memset(my_gateway, 0, 4);
+    }
+    from_dhcp = false;
+    dhcp_state = DHCP_LOOKING;
+    dhcp_tries = 0;
+    dhcp_next = uptime + 2;
+    dhcp_since = uptime;
+}
+
+void net_moved(void)
+{
+    if (dhcp_state != DHCP_NOT) dhcp_look();
+}
+
 void net_address(const __xdata uint8_t *ip, const __xdata uint8_t *netmask, const __xdata uint8_t *gateway)
 {
     if (!get32(ip)) {
-        if (dhcp_state != DHCP_NOT) return;
-        memset(my_ip, 0, 4);
-        memset(my_gateway, 0, 4);
-        dhcp_state = DHCP_LOOKING;
-        dhcp_tries = 0;
-        dhcp_next = uptime + 2;
+        if (dhcp_state == DHCP_NOT) dhcp_look();
         return;
     }
     dhcp_state = DHCP_NOT;
@@ -217,10 +232,7 @@ static void dhcp_ask(void)
     if (dhcp_state == DHCP_BOUND || dhcp_state == DHCP_RENEWING) {
         if (uptime >= dhcp_ends) {
             put_text("dhcp: lease over\n");
-            memset(my_ip, 0, 4);
-            from_dhcp = false;
-            dhcp_state = DHCP_LOOKING;
-            dhcp_tries = 0;
+            dhcp_look();
         } else {
             dhcp_state = DHCP_RENEWING;
             dhcp_send(3);
@@ -296,10 +308,7 @@ static void dhcp_in(uint16_t len)
         dns_start(dns);
         arp_send(1, everyone, my_ip);
     } else if (type == 6 && dhcp_state != DHCP_BOUND && dhcp_state != DHCP_NOT) {
-        dhcp_state = DHCP_LOOKING;
-        if (from_dhcp) memset(my_ip, 0, 4);
-        from_dhcp = false;
-        dhcp_next = uptime + 2;
+        dhcp_look();
     }
 }
 
@@ -413,7 +422,7 @@ static void tcp_in(uint16_t len)
         for (i = 20; i + 3 < header && t[i];) {
             if (t[i] == 1) { i++; continue; }
             if (t[i] == 2) tcp_mss = get16(t + i + 2);
-            if (t[i + 1] < 2) break;
+            if (t[i + 1] < 2 || t[i + 1] > 40) break;    // more than a header holds: `i` would wrap, and this never end
             i += t[i + 1];
         }
         if (tcp_mss > MSS) tcp_mss = MSS;
@@ -521,6 +530,13 @@ static void ip_in(uint16_t len)
 
 void net_start(void)
 {
+    // A flash without an address in it, or with one that is for many: answers to that would go to all or none
+    if (my_mac[0] & 1 || all(my_mac, 0, 6)) {
+        static const __code uint8_t spare[6] = {0x02, 'G', 'S', '1', '0', '5'};
+        uint8_t i;
+        for (i = 0; i < 6; i++) my_mac[i] = spare[i];
+        put_text("mac: none in the flash, using 02:47:53:31:30:35\n");
+    }
     dhcp_id = get32(my_mac + 2);
     dhcp_next = 2;                           // the ports need a moment to come up
 }
@@ -553,7 +569,7 @@ void net_poll(void)
     dns_poll();
     lldp_poll();
     if (dhcp_state != DHCP_NOT && uptime >= dhcp_next) dhcp_ask();
-    if (all(my_ip, 0, 4) && uptime >= FALLBACK_AFTER && dhcp_state == DHCP_LOOKING) {
+    if (all(my_ip, 0, 4) && uptime - dhcp_since >= FALLBACK_AFTER && dhcp_state == DHCP_LOOKING) {
         uint8_t i;
         for (i = 0; i < 4; i++) my_ip[i] = label_ip[i];
         memset(my_netmask, 255, 3);

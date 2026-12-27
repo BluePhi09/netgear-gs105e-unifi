@@ -7,24 +7,43 @@ static __xdata uint8_t subsecond;
 
 // --- switch registers ---
 
+// The chip needs a moment until REG_BUSY says anything; Netgear's code waits these 11 and 3 cycles too.
 uint16_t reg_read(uint16_t reg)
 {
-    uint8_t guard = 0;
+    uint16_t guard = 0;
     REG_ADDR_H = reg >> 8;
     REG_ADDR_L = reg;
     REG_GO = 1;
+    __asm
+        nop
+        nop
+        nop
+        nop
+        nop
+        nop
+        nop
+        nop
+        nop
+        nop
+        nop
+    __endasm;
     while (REG_BUSY && ++guard) {}
     return (uint16_t)REG_IN_H << 8 | REG_IN_L;
 }
 
 void reg_write(uint16_t reg, uint16_t value)
 {
-    uint8_t guard = 0;
+    uint16_t guard = 0;
     REG_ADDR_H = reg >> 8;
     REG_ADDR_L = reg;
     REG_OUT_H = value >> 8;
     REG_OUT_L = value;
     REG_GO = 3;
+    __asm
+        nop
+        nop
+        nop
+    __endasm;
     while (REG_BUSY && ++guard) {}
 }
 
@@ -87,10 +106,18 @@ void time_poll(void)
 #define CMD_ERASE_SECTOR 0x20
 #define CMD_READ_DUAL 0xBB
 
+// A flash chip that never gets done must not stop the switch: after 65536 looks it goes on, and what was to be
+// written is found missing when it is read back.
+static void flash_idle(void)
+{
+    uint16_t guard = 0;
+    while (FL_BUSY && ++guard) {}
+}
+
 static void flash_go(void)
 {
     FL_GO = 1;
-    while (FL_BUSY) {}
+    flash_idle();
 }
 
 static void flash_address(uint32_t at)
@@ -103,14 +130,14 @@ static void flash_address(uint32_t at)
 // Between these two no code may run from the banked area: the chip cannot fetch it.
 static void flash_take(void)
 {
-    while (FL_BUSY) {}
+    flash_idle();
     FL_MODE = 0;
     FL_DUMMY = 0;
 }
 
 static void flash_release(void)
 {
-    while (FL_BUSY) {}
+    flash_idle();
     FL_MODE = 0x18;
     FL_CMD_READ = CMD_READ_DUAL;
     FL_DUMMY = 4;
@@ -168,10 +195,18 @@ void flash_read(uint32_t from, __xdata uint8_t *to, uint16_t len)
     }
 }
 
+// What this firmware may write: the checksum in its own header, to spoil it, and its three sectors. Not the bootloader,
+// not the code, not the MAC address.
+static bool mine(uint32_t at)
+{
+    if (at >= FLASH_SETTINGS) return at < FLASH_BOOTLOG + FLASH_SECTOR;
+    return at >= FLASH_HEADER + 8 && at < FLASH_HEADER + 12;
+}
+
 bool flash_program_byte(uint32_t at, uint8_t value)
 {
     bool ok;
-    if (at < FLASH_HEADER) return false;     // the bootloader is down there
+    if (!mine(at)) return false;
     flash_take();
     ok = flash_enable();
     if (ok) {
@@ -189,7 +224,7 @@ bool flash_program_byte(uint32_t at, uint8_t value)
 bool flash_erase_sector(uint32_t at)
 {
     bool ok;
-    if (at < FLASH_SETTINGS || at > FLASH_BOOTLOG || at & (FLASH_SECTOR - 1)) return false;   // this firmware's own
+    if (at < FLASH_SETTINGS || !mine(at) || at & (FLASH_SECTOR - 1)) return false;
     flash_take();
     ok = flash_enable();
     if (ok) {
@@ -212,10 +247,15 @@ void restart(void)
 }
 
 // As Netgear's firmware enters its "loader mode". The bootloader looks for these four values when it starts, and stays if
-// they are there. A restart of the chip clears them, so this is a jump.
-void visit_bootloader(void)
+// they are there. A restart of the chip clears them, so this is a jump. It takes its address from six more registers,
+// and has none of its own: without them it sits at 0.0.0.0.
+void visit_bootloader(const __xdata uint8_t *address)
 {
+    static const __code uint8_t label[12] = {192, 168, 0, 239, 255, 255, 255, 0, 0, 0, 0, 0};
+    uint8_t i;
     put_text("to the bootloader, until the next restart\n");
+    for (i = 0; i < 12; i += 2)
+        reg_write(0x1723 + (i >> 1), address ? (uint16_t)address[i] << 8 | address[i + 1] : (uint16_t)label[i] << 8 | label[i + 1]);
     reg_write(0x172E, 0x5555);
     reg_write(0x172F, 0x1234);
     reg_write(0x1730, 0x5678);
@@ -228,11 +268,20 @@ void visit_bootloader(void)
     __endasm;
 }
 
+bool spoil_header(void)
+{
+    static __xdata uint8_t now[4];
+    uint8_t i;
+    for (i = 0; i < 4; i++) flash_program_byte(FLASH_HEADER + 8 + i, 0);      // the header checksum, whatever it is
+    flash_read(FLASH_HEADER + 8, now, 4);
+    return !(now[0] | now[1] | now[2] | now[3]);
+}
+
 void restart_to_bootloader(void)
 {
-    flash_program_byte(FLASH_HEADER + 8, 0);      // the header checksum, whatever it is
-    flash_program_byte(FLASH_HEADER + 9, 0);
-    flash_program_byte(FLASH_HEADER + 10, 0);
-    flash_program_byte(FLASH_HEADER + 11, 0);
+    if (!spoil_header()) {
+        put_text("the header is still whole\n");
+        visit_bootloader(0);             // better than a restart that leads back here
+    }
     restart();
 }

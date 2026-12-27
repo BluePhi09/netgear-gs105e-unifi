@@ -18,13 +18,15 @@ typedef struct {
     uint8_t server_time[16];       // text: the controller's clock in the last message that was obeyed
     network_t network;
     bool dark;                     // lights off
-    uint8_t password[PASSWORD];    // text, for the web page; empty: it asks for none
+    uint8_t password[PASSWORD];    // text, for the web page; empty: the one on the label, see http.c
     uint8_t sum;                   // last: makes all bytes add up to 0x5A
 } settings_t;
 
 extern __xdata settings_t settings;
 void settings_load(void);
 bool settings_save(void);
+// True while `settings` holds something that must not outlive a restart, a network config on trial: nothing is saved.
+extern __xdata bool settings_frozen;
 void settings_forget_adoption(void);
 void settings_defaults(void);       // the password too
 extern __xdata bool button_long;   // held for 5 seconds by now

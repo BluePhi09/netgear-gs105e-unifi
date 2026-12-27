@@ -3,6 +3,7 @@
 #include "settings.h"
 
 __xdata settings_t settings;
+__xdata bool settings_frozen;
 static __xdata settings_t other;
 static __xdata bool second;            // the current copy is in the second sector
 
@@ -39,12 +40,13 @@ bool settings_save(void)
 {
     uint32_t at = second ? FLASH_SETTINGS : FLASH_SETTINGS + FLASH_SECTOR;
     uint16_t i;
+    if (settings_frozen) return false;
     memcpy(settings.magic, magic, 4);
     settings.number++;
     settings.sum = 0;
     settings.sum = 0x5A - sum_of(&settings);
     if (flash_erase_sector(at))
-        for (i = 0; i < sizeof settings; i++)
+        for (i = sizeof settings; i--;)          // from the end, so the magic comes last: a copy that has it is whole
             if (!flash_program_byte(at + i, ((__xdata uint8_t *)&settings)[i])) break;
     if (!load(at, &other) || memcmp(&other, &settings, sizeof settings)) {
         put_text("settings: could not be written\n");
@@ -66,6 +68,7 @@ void settings_forget_adoption(void)
 
 void settings_defaults(void)
 {
+    settings_frozen = false;               // a config on trial goes with the rest
     memset(settings.controller, 0, 4);
     memset(settings.password, 0, PASSWORD);
     settings_forget_adoption();

@@ -18,6 +18,7 @@ static const __code uint8_t question[] = {5, 'u', 'n', 'i', 'f', 'i', 0, 0, 1, 0
 
 void dns_start(const __xdata uint8_t *s)
 {
+    if (!memcmp(server, s, 4)) return;       // a lease that was renewed: what is known stays, and is asked again in time
     memcpy(server, s, 4);
     memset(dns_controller, 0, 4);
     net_hop(server, hop);

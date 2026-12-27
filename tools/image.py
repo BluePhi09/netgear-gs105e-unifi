@@ -83,6 +83,10 @@ def build(code):
     for at in code:
         if not (COMMON_AT <= at < COMMON_END or BANK3_AT <= at < HOLE_AT or HOLE_AT + HEADER <= at < 0x10000):
             raise ValueError(f"something is at code address 0x{at:04x}, where no code can be")
+    # The bootloader jumps to 0x1000, and its timer interrupt calls 0x100B: a jump to something that only returns
+    tick = code.get(COMMON_AT + 12, 0) << 8 | code.get(COMMON_AT + 13, 0)
+    if code.get(COMMON_AT) != 0x02 or code.get(COMMON_AT + 11) != 0x02 or code.get(tick) != 0x22:
+        raise ValueError("no jump at 0x1000, or none at 0x100b to a lone return")
     end = max(max(code) + 1, HOLE_AT + HEADER)
     common = bytes(code.get(a, 0xFF) for a in range(COMMON_AT, COMMON_END))
     bank3 = bytes(code.get(a, 0xFF) for a in range(BANK3_AT, end))
@@ -101,6 +105,8 @@ def problems(data):
         out.append(f"length 0x{length:x}, the file has 0x{len(data) - HEADER:x}")
     if header != make_header(length, payload):
         out.append("header checksum")
+    if not dump and FLASH_BODY + len(body) > BODY_LIMIT:
+        out.append(f"too long: it would reach this firmware's settings at 0x{BODY_LIMIT:x}")
     if body[:HEADER] != header:
         out.append("repeated header differs")
     if payload != payload_sum(common, bank3, body):
@@ -170,8 +176,8 @@ def main():
         if a.cmd == "build":
             code = read_ihx(read(a.input).decode("ascii"))
             write(a.output, build(code))
-            common = sum(at < COMMON_END for at in code)
-            print(f"{a.output}: common code {common} of {COMMON_LEN}, bank 3 {len(code) - common} of {0x10000 - 0x5014} bytes")
+            common, low = sum(at < COMMON_END for at in code), sum(BANK3_AT <= at < HOLE_AT for at in code)
+            print(f"{a.output}: common code {common} of {COMMON_LEN}, bank 3 {low} of {BANK3_LEN} and {len(code) - common - low} of {0x10000 - HOLE_AT - HEADER} bytes")
         elif a.cmd == "seal":
             write(a.output, seal(read(a.input)))
         else:

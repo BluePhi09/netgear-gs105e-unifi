@@ -1,6 +1,7 @@
 #include <string.h>
 #include "client.h"
 #include "gcm.h"
+#include "guard.h"
 #include "hw.h"
 #include "dns.h"
 #include "inform.h"
@@ -16,7 +17,7 @@
 #define MODEL_VERSION "2.1.6.762"
 #endif
 
-#define SIZE 24000
+#define SIZE 18000                       // with all the rest, this firmware's data ends below 0x7FC0
 #define PACKET 512                       // room for the HTTP header before it
 #define HEAD 40
 #define PLAIN 10240                      // 64 devices and all the rest are about 9 KB
@@ -35,7 +36,7 @@ static __xdata bool busy, locating;
 #define PAUSES 7                         // doublings
 static __xdata network_t before, wanted;
 static __xdata uint8_t before_version[17], failed_version[17];
-static __xdata bool trial;
+#define trial settings_frozen            // so nothing of it reaches the flash, whoever asks for a save
 static __xdata uint8_t failures;
 static __xdata uint32_t trial_ends, failed_until;
 __xdata uint8_t inform_result;
@@ -198,7 +199,8 @@ static void send(void)
     memcpy(h, "TNBU", 4);
     memcpy(h + 8, my_mac, 6);
     h[15] = 9;                           // encrypted, AES-GCM
-    memcpy(h + 16, entropy, 8);          // an IV that no other packet has had
+    memcpy(h + 16, entropy, 4);          // an IV that no other packet has had, in this start or another
+    memcpy(h + 20, start_number, 4);
     put32(h + 24, uptime);
     put32(h + 28, ++sequence);
     h[35] = 1;
@@ -259,6 +261,7 @@ static __xdata uint8_t *string(__xdata uint8_t *p)
     while (*from && *from != '"') {
         uint8_t c = *from++;
         if (c == '\\') {
+            if (!*from) return 0;
             c = *from++;
             if (c == 'n') c = '\n';
             else if (c == 't') c = '\t';
@@ -372,6 +375,7 @@ static void obey(void)
     memcpy(settings.server_time, now, sizeof now);
 
     if (is(type, "setparam")) {
+        bool sent = config != 0;
         config = string(config);
 #ifdef SHOW_CONFIG                       // for the lab: it holds the site's password hashes
         put_text("mgmt_cfg:\n");
@@ -384,6 +388,10 @@ static void obey(void)
         if (p) settings.dark = *p == 'f';
         if (!take(line(mgmt, "cfgversion"), version, sizeof version) || !strcmp((const char *)version, (const char *)settings.cfgversion)) return;
         if (!strcmp((const char *)version, (const char *)failed_version) && uptime < failed_until) return;
+        if (sent && !config) {                   // not a config that was read and found nothing to do
+            failed(version);
+            return;
+        }
         if (config) {
             if (!network_parse(config, &wanted)) {       // the controller goes on showing it as not applied
                 failed(version);

@@ -10,21 +10,34 @@
 static __xdata uint8_t slots[SLOTS];
 static __xdata uint16_t slot;
 static __xdata bool marked, connected, proven;
+__xdata uint8_t start_number[4];
 
-// Behind the slots: the version that has had a connection
+// Behind the slots: which build has had a connection. A build is known by the checksums in its header, so two that
+// call themselves the same are still two. Then how often the sector was erased, which with the slot numbers the starts.
+#define BUILD 12
 #define PROVEN (FLASH_BOOTLOG + SLOTS)
-static const __code char version[] = VERSION;
+#define ERASES (PROVEN + 16)
+static __xdata uint8_t build[BUILD];
 
-static void write(uint32_t at, const __code char *s, uint8_t n)
+static void fresh_log(bool with_proof)
 {
-    while (n--) flash_program_byte(at++, *s++);
+    uint8_t i;
+    flash_erase_sector(FLASH_BOOTLOG);
+    slot = 0;
+    for (i = 3; i--;)
+        if (++start_number[i]) break;
+    for (i = 0; i < 3; i++) flash_program_byte(ERASES + i, start_number[i]);
+    if (with_proof)
+        for (i = 0; i < BUILD; i++) flash_program_byte(PROVEN + i, build[i]);
 }
 
 void guard_start(void)
 {
     uint8_t failed = 0;
-    flash_read(PROVEN, slots, sizeof version);
-    proven = !memcmp(slots, version, sizeof version);
+    flash_read(FLASH_HEADER + 4, build, BUILD);
+    flash_read(PROVEN, slots, BUILD);
+    proven = !memcmp(slots, build, BUILD);
+    flash_read(ERASES, start_number, 3);
     flash_read(FLASH_BOOTLOG, slots, SLOTS);
     for (slot = 0; slot < SLOTS && slots[slot] != 0xFF; slot++) {
         if (slots[slot] == STARTED) failed++;
@@ -33,15 +46,14 @@ void guard_start(void)
     }
     if (failed >= FAILED_STARTS) {
         put_text("guard: too many failed starts, back to the bootloader\n");
-        flash_erase_sector(FLASH_BOOTLOG);
+        // They are forgiven only when the bootloader is sure to stay: losing power in between must not give this
+        // firmware five more starts. What is uploaded next begins with none.
+        if (spoil_header()) flash_program_byte(FLASH_BOOTLOG + slot - 1, HEALTHY);
         restart_to_bootloader();
     }
-    if (slot == SLOTS) {
-        flash_erase_sector(FLASH_BOOTLOG);
-        slot = 0;
-        if (proven) write(PROVEN, version, sizeof version);
-    }
-    flash_program_byte(FLASH_BOOTLOG + slot, STARTED);
+    if (slot == SLOTS) fresh_log(proven);
+    start_number[3] = slot;
+    if (!flash_program_byte(FLASH_BOOTLOG + slot, STARTED)) put_text("guard: this start could not be noted\n");
     put_text("guard: failed starts before this one ");
     put_hex(failed);
     put_char('\n');
@@ -54,10 +66,9 @@ void guard_poll(void)
     if (marked || uptime < HEALTHY_AFTER || !(proven || connected)) return;
     marked = true;
     if (!proven) {
-        flash_erase_sector(FLASH_BOOTLOG);
-        slot = 0;
-        write(PROVEN, version, sizeof version);
+        fresh_log(true);
+        start_number[3] = 0;             // the next start finds this slot taken, and has another number
     }
-    flash_program_byte(FLASH_BOOTLOG + slot, HEALTHY);
+    if (!flash_program_byte(FLASH_BOOTLOG + slot, HEALTHY)) put_text("guard: could not be noted: ");
     put_text("guard: this start is good\n");
 }

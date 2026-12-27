@@ -29,11 +29,17 @@ void time_poll(void);                // call at least every 12 ms, or time runs 
 #define FLASH_BOOTLOG 0xFA000UL
 #define FLASH_MAC 0xFC000UL
 void flash_read(uint32_t from, __xdata uint8_t *to, uint16_t len);
+// Both refuse what is not this firmware's own: its settings and start log, and the checksum of its header.
 bool flash_program_byte(uint32_t at, uint8_t value);   // can only turn ones into zeros
 bool flash_erase_sector(uint32_t at);                  // 4 KB
 
 void restart(void);
-void visit_bootloader(void);         // it offers its upload page until the next restart, which leads back here
-void restart_to_bootloader(void);    // for good: spoils this firmware's header, so the bootloader stays until an upload
+// The bootloader offers its upload page until the next restart, which leads back here. `address` is the one it is to
+// use: IP, netmask and gateway, 12 bytes; null for 192.168.0.239.
+void visit_bootloader(const __xdata uint8_t *address);
+// For good: spoils this firmware's header, so the bootloader stays until an upload, at the address it reads from
+// Netgear's part of the flash; 192.168.0.239 in the emulator.
+void restart_to_bootloader(void);
+bool spoil_header(void);            // the first half of it; false: the flash did not take it
 
 #endif

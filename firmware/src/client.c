@@ -114,7 +114,7 @@ void client_in(uint16_t len)
         for (i = 20; i + 3 < header && t[i];) {
             if (t[i] == 1) { i++; continue; }
             if (t[i] == 2) mss = get16(t + i + 2);
-            if (t[i + 1] < 2) break;
+            if (t[i + 1] < 2 || t[i + 1] > 40) break;    // more than a header holds: `i` would wrap, and this never end
             i += t[i + 1];
         }
         if (mss > MSS) mss = MSS;

@@ -62,7 +62,7 @@ bool switch_start(void)
     put_hex(id >> 8);
     put_hex(id);
     put_char('\n');
-    if (id != 0x6367) return false;
+    if (id != 0x6367 && id != 0x0276 && id != 0x0597) return false;      // Netgear's code treats these three alike
 
     write_all(settings, sizeof settings / sizeof *settings);
     reg_set(0x1D25, 0x0002);
