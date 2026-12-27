@@ -33,14 +33,15 @@ static __xdata uint8_t label[PASSWORD]; // the password on the label, or empty
 
 #define SERIAL 21                       // bytes behind the MAC address, as Netgear's firmware reads them
 #define LABEL 6
+static __xdata uint8_t serial[SERIAL + 1];     // or empty
 
 void http_start(void)
 {
-    static __xdata uint8_t serial[SERIAL + 1];
     uint8_t n;
     flash_read(FLASH_MAC + 6, serial, SERIAL);
     for (n = 0; n < SERIAL && serial[n] > ' ' && serial[n] < 127; n++) {}
     if (n < SERIAL && serial[n] && serial[n] != 0xFF) n = 0;      // something else than a text
+    serial[n] = 0;
     if (n >= LABEL) memcpy(label, serial + n - LABEL, LABEL);
 }
 
@@ -50,11 +51,12 @@ static const __code char page[] =
     "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nX-Frame-Options: DENY\r\n\r\n"
     "<!DOCTYPE html><meta name=viewport content='width=device-width'><title>GS105Ev2</title>"
     "<style>body{font:16px system-ui;max-width:40em;margin:2em auto;padding:0 1em}td,th{padding:.3em .8em;text-align:right}</style>"
-    "<h1>GS105Ev2</h1><p id=i></p><p>UniFi controller <b id=c></b>: <b id=u></b> <button onclick='ctl()'>Change</button></p><p id=w></p><table><thead><tr><th>Port<th>Link<th>Received<th>Sent<tbody id=p></table>"
+    "<h1>GS105Ev2</h1><p id=i></p><p id=v></p><p>UniFi controller <b id=c></b>: <b id=u></b> <button onclick='ctl()'>Change</button></p><p id=w></p><table><thead><tr><th>Port<th>Link<th>Received<th>Sent<tbody id=p></table>"
     "<p><button onclick=\"go('restart')\">Restart</button> <button onclick='pw()'>Password</button> <button onclick=\"go('defaults')\">Reset settings</button> <button onclick=\"go('bootloader')\">Install other firmware</button><p id=m>"
     "<script>const $=i=>document.getElementById(i);"
     "async function u(){try{const s=await(await fetch('status')).json();"
     "$('i').textContent=s.ip+' \\u00b7 '+s.mac+' \\u00b7 up '+s.uptime+' s';"
+    "$('v').textContent='Firmware '+s.version+(s.serial&&' \\u00b7 Serial number '+s.serial);"
     "$('w').textContent=s.own_password?'':s.password?'The password is still the one from the label: the last six characters of the serial number.':'No password is set: anyone in this network can change the switch.';$('c').textContent=s.controller;$('u').textContent=s.unifi;"
     "$('p').innerHTML=s.ports.map((p,i)=>`<tr><td>${i+1}<td>${p.off?'off':p.up?p.speed+' Mbit/s':'\\u2013'}<td>${p.rx}<td>${p.tx}`).join('')}catch(e){}}"
     "async function post(w,h){$('m').textContent=await(await fetch(w,{method:'POST',headers:{'X-GS105E':'1',...h}})).text()}"
@@ -73,7 +75,9 @@ static void status(void)
     uint8_t i;
     out_text("HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\r\n{\"mac\":\"");
     out_mac(my_mac);
-    out_text("\",\"ip\":\"");
+    out_text("\",\"serial\":\"");
+    for (i = 0; serial[i]; i++) out_char(serial[i] == '"' || serial[i] == '\\' ? '?' : serial[i]);
+    out_text("\",\"version\":\"" VERSION "\",\"ip\":\"");
     out_ip(my_ip);
     out_text(from_dhcp ? "\",\"dhcp\":true" : "\",\"dhcp\":false");
     out_text(",\"controller\":\"");

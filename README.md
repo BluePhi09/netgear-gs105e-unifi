@@ -56,6 +56,9 @@ appears in UniFi as *USW Flex Mini*. It looks in this order:
 
 A self-hosted Network application without UniFi OS does not announce itself: use one of the first three.
 
+UniFi names devices after its own list of models, which has no Netgear switch in it, so it always says *USW Flex Mini* at
+first. Rename it in the device's settings in UniFi, to *Netgear GS105Ev2* for example. The picture stays the Flex Mini's.
+
 ## The switch's page
 
 **The user name is `root`, and the password is the last six characters of the serial number on the label**, until you set

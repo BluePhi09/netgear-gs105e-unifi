@@ -22,6 +22,12 @@ all: $(B)/gs105e-unifi.bin
 $(B):
 	mkdir -p $@
 
+# Changes only when the version does; these two have it in them
+$(B)/version: FORCE | $(B)
+	@echo '$(VERSION)' | cmp -s - $@ || echo '$(VERSION)' > $@
+$(B)/main.rel $(B)/http.rel: $(B)/version
+FORCE:
+
 $(COMMON:%=$(B)/%.rel): $(B)/%.rel: src/%.c $(HEADERS) Makefile | $(B)
 	$(SDCC) $(FLAGS) -c $< -o $@
 
@@ -55,4 +61,4 @@ test: $(B)/gs105e-unifi.bin
 	GS105E_LOADER=$(ROOT)/vendor/GS105Ev2_loader_V1.4.0.5-VB.bin python3 $(ROOT)/tests/emulator.py    # behind the other bootloader
 	python3 $(ROOT)/tests/unifi.py
 
-.PHONY: all clean emulate test
+.PHONY: all clean emulate test FORCE

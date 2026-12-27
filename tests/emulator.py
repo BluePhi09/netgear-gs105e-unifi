@@ -129,6 +129,8 @@ class Firmware(unittest.TestCase):
             got = json.loads(body)
             self.assertEqual((got["mac"], got["ip"], got["dhcp"], len(got["ports"])), ("02:00:00:00:01:05", "192.168.0.239", True, 5))
             self.assertEqual((got["ports"][0]["up"], got["ports"][0]["speed"], got["ports"][1]["up"]), (True, 1000, False))
+            self.assertEqual(got["serial"], "")
+            self.assertIn("gs105e-unifi " + got["version"], s.log())
             for _ in range(20):
                 self.assertEqual(s.http("GET", "/status")[0], 200)
             self.assertGreater(json.loads(s.http("GET", "/status")[1])["ports"][0]["rx"], got["ports"][0]["rx"])
@@ -221,7 +223,7 @@ class Firmware(unittest.TestCase):
                 self.assertEqual(s.http("GET", "/status", headers=login(wrong))[0], 401)
                 time.sleep(2.5)
             got = json.loads(s.http("GET", "/status", headers=login("A56789"))[1])
-            self.assertEqual((got["password"], got["own_password"]), (True, False))
+            self.assertEqual((got["password"], got["own_password"], got["serial"]), (True, False, "3MX1234A56789"))
             self.assertEqual(change(s, "mine", **login("A56789")), 200)
             self.assertEqual(s.http("GET", "/status", headers=login("A56789"))[0], 401)
             time.sleep(2.5)
