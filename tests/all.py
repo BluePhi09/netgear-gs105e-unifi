@@ -16,7 +16,7 @@ import time
 TESTS = pathlib.Path(__file__).resolve().parent
 VB = {"GS105E_LOADER": str(TESTS.parent / "vendor/GS105Ev2_loader_V1.4.0.5-VB.bin")}
 JOBS = int(os.environ.get("JOBS", 0)) or max(1, (os.cpu_count() or 1) // 2)      # more, and they get too slow for what they wait for
-LONG = "locks_it_out", "port_settings", "lost_packets", "fixed_address", "without_network"      # first, so they are not what is left at the end
+LONG = "locks_it_out", "spanning_tree", "port_settings", "lost_packets", "fixed_address", "without_network"      # first, so they are not what is left at the end
 
 
 def names(file):

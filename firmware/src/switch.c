@@ -20,7 +20,7 @@ static const __code uint16_t nic_settings[][2] = {
     {0x1A46, 0x00FF}, {0x1A47, 0x0002},      // received packets: 0x300 units of 8 bytes
     {0x1A44, 0x00FE}, {0x1A45, 0x0003},      // packets to send: from there to 0x3fe
     {0x1A48, 0x0004}, {0x1A17, 0x0000}, {0x1A5C, 0x0001}, {0x1A16, 0x0001}, {0x1A15, 0x0003},
-    {0x121A, 0x00BB}, {0x1219, 0x0080},      // port 7 is this processor
+    {0x121A, 0x00B9}, {0x1219, 0x0080},      // port 7 is this processor, and all it gets has the tag
 };
 
 #define RX_RING 0x1800         // bytes
@@ -126,7 +126,7 @@ void port_counter(uint8_t port, uint8_t word, uint8_t words, __xdata uint16_t *o
     for (i = 0; i < words; i++) out[i] = reg_read(0x1000 + at + i);
 }
 
-uint32_t port_count(uint8_t port, uint8_t word)
+uint32_t port_count(uint8_t port, uint8_t word) __banked
 {
     static __xdata uint16_t v[2];
     port_counter(port, word, 2, v);
@@ -201,4 +201,12 @@ void frame_send(uint16_t len)
     at = byte_pair(0x1A52);
     if (at < TX_FIRST) at = TX_FIRST;
     if (dma((uint16_t)tx_buffer, at << 3 | 0x8000, units)) reg_write(0x1A0D, 1);
+}
+
+// For what switches say to each other, at one port. Not from our own address: with a cable back to another port, the chip
+// would learn there that we are behind it, and what is for us would leave by that port.
+void frame_send_far(uint16_t len) __banked
+{
+    tx_frame[6] ^= 2;
+    frame_send(len);
 }

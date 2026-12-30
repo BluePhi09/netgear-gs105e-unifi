@@ -11,6 +11,11 @@ USW Flex Mini. No bridge, no container, no cloud: the switch speaks UniFi's prot
 
 - Up to 32 networks; native and tagged VLANs for each port; management VLAN
 - Port off, speed and duplex, flow control, isolation, egress limit, storm control, one mirror port
+- Spanning tree, RSTP and STP: of several ways to the same place one is used and the others wait. Off at single ports,
+  priority as in UniFi
+- Loop protection: a port with a loop behind it is switched off, UniFi warns, and its button "Re-enable" brings it back
+- Of a setting it cannot do for a port only that is left out, and its page says so. With impossible VLANs or addresses
+  the whole config is refused
 - Traffic, errors, link state, and the devices at each port (up to 64, 16 of them at the uplink)
 - DHCP or a fixed address, name, locate, restart, forget; LLDP in both directions
 - Port lights off; they still come on for locate, and for 20 seconds when something is plugged in. The power light
@@ -18,8 +23,8 @@ USW Flex Mini. No bridge, no container, no cloud: the switch speaks UniFi's prot
 - A config that cuts the switch off from its controller is undone after 150 seconds
 - A small web page with port state, controller address, password, and a way back to Netgear's firmware
 
-Not supported: spanning tree and IGMP snooping (a Flex Mini has neither), firmware updates from UniFi (the command is
-ignored), SSH, HTTPS for the page or for reporting to the controller. Jumbo frames always pass, whatever the controller says.
+Not supported: IGMP snooping (a Flex Mini has none either), firmware updates from UniFi (the command is ignored), SSH,
+HTTPS for the page or for reporting to the controller. Jumbo frames always pass, whatever the controller says.
 
 ## Is my switch supported?
 

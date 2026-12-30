@@ -2,6 +2,7 @@
 #include "hw.h"
 #include "settings.h"
 #include "sfr.h"
+#include "stp.h"
 #include "switch.h"
 
 __xdata settings_t settings;
@@ -36,6 +37,8 @@ void settings_load(void)
         memset(&settings, 0, sizeof settings);
         settings_forget_adoption();
     }
+    // Saved by a version that could do less: the controller sends its config once more when this is not the one it knows
+    if (settings.adopted && settings.network.stp == STP_NEVER_SET) memcpy(settings.cfgversion, default_cfgversion, 17);
 }
 
 bool settings_save(void)

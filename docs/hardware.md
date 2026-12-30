@@ -11,10 +11,14 @@ firmware writes to the chip is only checked for the right value in the right reg
 | Egress limit, 8 kbit/s steps at `0x038C` | Realtek's driver for the RTL8367C | iperf3 with a limit of 50 Mbit/s |
 | Storm control in frames, meters 12 to 31 | register numbers from Realtek's driver, meters as Netgear uses them | a broadcast flood with a limit of 100 |
 | 10 and 100 Mbit/s as the only speed offered | standard PHY registers | speed and duplex at the other end, and no receive errors |
+| Spanning tree: closed ports, `0x0A00`, and its packets, `0x0800` | Realtek's driver | a cable from one port to another: one of them is closed |
+| Loop protection | the chip's own detection, `0x18E0` to `0x18F1`, saw nothing on the old chip with a cable from port 2 to 3; our own packets do | the same with spanning tree off |
 | Flow control | the pause bits in what the port offers | `ethtool` at the other end |
 | The mirror port shows copies only | bit 11 of `0x121C`, Realtek's driver | tcpdump there: no broadcasts of others |
 | Lights by force, `0x1B08` and `0x1B0A` | Realtek's driver; 2 is off, 3 is on | locate |
 | LLDP leaves by one port, without a VLAN tag | the chip's `0x8899` tag, as Linux uses it for this chip family | tcpdump at two ports |
+| Which port a packet came in at | the same tag, if bits 1 and 2 of `0x121A` are 0; with Netgear's `0x00BB` only packets to everybody or to a group have it | a cable from port 2 to 3: answers to our ARP seemed to come from the port of whatever came before |
+| A closed port (`0x0A00`) | does not forward, but this processor still gets the packets to everybody that come in there | the same cable |
 | LLDP packets reach the processor | `0x080E` | the topology in UniFi |
 | Error counters | names from Linux's driver for this chip family | rarely: they count damaged frames |
 | Coming back from the bootloader without an upload | the emulator; Netgear's firmware enters it the same way | the page's last button, then switch off and on |
@@ -101,7 +105,11 @@ On a switch without `-VB`, chip number `0x6000`:
 - The reset button, held for 5 seconds, brings back the defaults.
 - Storm control: of 20000 broadcasts a second, a limit of 100 let 400 through with 64 bytes each and 18 with 1400, for
   multicast the same. With `0x1440` set and 100 in the meter it was 1600 and 74, so the bit does nothing here.
-- Not tried: ports 2 to 4, storm control for unknown unicast, and the mirror port.
+- With a cable from port 2 to 3, spanning tree closes port 3 before anything goes round. The chip learns addresses also
+  from packets that go to this processor only: our own was learned at port 2, and nothing for this processor arrived any
+  more. So these packets have another sender.
+- The same without spanning tree: loop protection switches port 3 off, after 2 seconds of storm at most.
+- Not tried: port 4, storm control for unknown unicast, and the mirror port.
 
 ## Seen on the real switch, with Netgear's firmware
 

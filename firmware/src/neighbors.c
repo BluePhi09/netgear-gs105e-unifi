@@ -27,6 +27,7 @@ static void host(const __xdata uint8_t *mac, uint16_t vlan, uint8_t port)
 {
     __xdata host_t *h = hosts;
     uint8_t i;
+    if (mac[0] == (my_mac[0] ^ 2) && !memcmp(mac + 1, my_mac + 1, 5)) return;      // see frame_send_far()
     for (i = 0; i < hosts_n; i++, h++)
         if (h->mac[5] == mac[5] && h->vlan == vlan && !memcmp(h->mac, mac, 6)) break;
     if (i == HOSTS) return;
@@ -129,6 +130,7 @@ static void lldp_send(uint8_t port)
 {
     memcpy(tx_frame, lldp_mac, 6);
     memcpy(tx_frame + 6, my_mac, 6);
+    tx_frame[6] ^= 2;                        // see frame_send_far()
     // The chip's tag: out of this port whatever the tables say, no VLAN tag added, nothing learned from it
     put16(tx_frame + 12, 0x8899);
     put16(tx_frame + 14, 0x0400);
