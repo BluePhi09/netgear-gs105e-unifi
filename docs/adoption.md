@@ -39,7 +39,7 @@ all but one do not depend on the other side, so they are made beforehand:
 |---|---|---|
 | after the start: key, certificate, and the numbers for one connection | 720 million | 46 s |
 | after a connection: the numbers for the next | 360 million | 23 s |
-| while the controller waits: the shared secret, hashes, one signature | 130 million | 8 to 9 s, and up to 14 s when the page is loaded all the time |
+| while the controller waits: the shared secret, hashes, one signature | 130 million | 8 to 9 s, and up to 14 s when the network keeps it busy |
 
 `python3 tests/crypto.py speed` counts them. **These are estimates.** The emulator counts the processor's cycles as if
 every byte of code came at once; the real chip fetches code in its banks from the flash, and how much that costs was not

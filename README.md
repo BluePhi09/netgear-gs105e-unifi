@@ -15,7 +15,7 @@ USW Flex Mini. No bridge, no container, no cloud: the switch speaks UniFi's prot
   priority as in UniFi
 - Loop protection: a port with a loop behind it is switched off, UniFi warns, and its button "Re-enable" brings it back
 - Aggregation with LACP: one group, of ports 1 to 4; port 5 can only stand by for them
-- Of a setting it cannot do for a port only that is left out, and its page says so. With impossible VLANs or addresses
+- Of a setting it cannot do for a port only that is left out, and the serial line says so. With impossible VLANs or addresses
   the whole config is refused
 - Traffic, errors, link state, and the devices at each port (up to 64, 16 of them at the uplink)
 - DHCP or a fixed address, name, locate, restart, forget; LLDP in both directions
@@ -23,10 +23,9 @@ USW Flex Mini. No bridge, no container, no cloud: the switch speaks UniFi's prot
   cannot be switched off
 - A config that cuts the switch off from its controller is undone after 150 seconds
 - What is changed in UniFi arrives within about a second: the controller wakes the switch as it does with its own
-- A small web page with port state, controller address, password, and a way back to Netgear's firmware
 
 Not supported: IGMP snooping (a Flex Mini has none either), firmware updates from UniFi (the command is ignored), SSH,
-HTTPS for the page or for reporting to the controller. Jumbo frames always pass, whatever the controller says.
+HTTPS for reporting to the controller, a web page of its own ([on request](#the-switchs-page)). Jumbo frames always pass, whatever the controller says.
 
 ## Is my switch supported?
 
@@ -50,8 +49,8 @@ Get the image, `gs105e-unifi-<version>.bin`, from the
 
 Read [docs/hardware.md](docs/hardware.md#first-installation) before you start: it lists the ways back if something fails.
 
-**Updating** and **going back to Netgear's firmware** work the same way: the button *Install other firmware* on the
-switch's page leads to the bootloader. Without an upload, switching off and on leads back to where you were. An update
+**Updating** and **going back to Netgear's firmware** work the same way: hold the reset button for 15
+seconds, and the bootloader's page appears at the switch's address. Without an upload, switching off and on leads back to where you were. An update
 keeps the adoption and all settings.
 
 ## Adoption
@@ -74,24 +73,21 @@ For a self-hosted Network application in another network use one of the first tw
 UniFi names devices after its own list of models, which has no Netgear switch in it, so it always says *USW Flex Mini* at
 first. Rename it in the device's settings in UniFi, to *Netgear GS105Ev2* for example. The picture stays the Flex Mini's.
 
-## The switch's page
-
-**The user name is `root`, and the password is the last six characters of the serial number on the label**, until you set
-another password.
-
-Some switches have no serial number stored in them, only on the label: the page then asks you to set a
-password, and allows nothing else before that. Do so at once, because whoever comes first sets it. Holding the reset button
-for 5 seconds clears it.
-
-The page has no HTTPS: the password is sent, and kept in the switch, unencrypted. Keep the switch in a network you trust.
-To change anything, open the page by the switch's IP address, not by a name.
-
-The reset button:
+## The reset button
 
 | Hold it for | |
 |---|---|
 | 5 seconds, until all lights come on | forgets everything: controller, VLANs, ports, address, password |
 | 15 seconds | leads to Netgear's bootloader and forgets nothing |
+
+## The switch's page
+
+There is none: the switch is managed in UniFi. For looking into it, `make -C firmware WEB=1 B=build-web` builds the same firmware with a page
+that shows the ports and the controller, restarts the switch and leads to the bootloader. It costs 6 KB of memory.
+
+Its user name is `root`, and the password is the last six characters of the serial number on the label, until another is
+set. Some switches have no serial number stored in them: that page then asks for a password first, and whoever comes first
+sets it. It has no HTTPS, and wants to be opened by the switch's IP address, not by a name.
 
 ## Building
 
@@ -108,7 +104,7 @@ An SDCC in another place can be given with `make SDCC=...`; it needs the patches
 For the emulator and the tests you also need Go and Python's `cryptography`:
 
     emulator/setup.sh               builds the emulator
-    make -C firmware emulate        runs the firmware on http://127.0.0.1:8080
+    make -C firmware WEB=1 B=build-web emulate      runs it with the page on http://127.0.0.1:8080
     make -C firmware test           all tests, 6 minutes with 20 processors
     python3 tests/lab.py up         a real controller in Docker, with the emulated switch
 

@@ -21,7 +21,7 @@ firmware writes to the chip is only checked for the right value in the right reg
 | A closed port (`0x0A00`) | does not forward, but this processor still gets the packets to everybody that come in there | the same cable |
 | LLDP packets reach the processor | `0x080E` | the topology in UniFi |
 | Error counters | names from Linux's driver for this chip family | rarely: they count damaged frames |
-| Coming back from the bootloader without an upload | the emulator; Netgear's firmware enters it the same way | the page's last button, then switch off and on |
+| Coming back from the bootloader without an upload | the emulator; Netgear's firmware enters it the same way | the reset button for 15 seconds, then switch off and on |
 | The reset button | Netgear's firmware reads pin 1 | hold it for 5 seconds |
 | Random numbers from when packets come | the timer; the emulator's says nothing about the real one | not at all |
 
@@ -53,13 +53,13 @@ had under Netgear's firmware, then 192.168.0.239.
 2. Keep Netgear's 1.6.0.25 image at hand, and a backup of its settings.
 3. Connect one computer and nothing else, in the same network as the switch. In Netgear's page: Firmware, Enter Loader
    Mode. The bootloader keeps the address and shows its own page there, which takes the image without a login.
-4. Look at the serial text, link, ping and page. If there is no network at all, three ways lead back to the bootloader's
+4. Look at the serial text, link and ping. If there is no network at all, three ways lead back to the bootloader's
    upload page:
    - hold the reset button for 15 seconds: at the address the switch had, else 192.168.0.239
    - switch it off and on five times, so the sixth start finds five that failed. A start fails when it ends within 20
      seconds, or when this build has never had a connection. The address is the one from the flash, see above.
    - ESC on the serial line, with the same address.
-5. If neither the page nor the bootloader answers, only a flash programmer helps.
+5. If neither the switch nor the bootloader answers, only a flash programmer helps.
 6. Then adopt it, and only then connect the rest.
 
 The firmware writes only what is its own: `flash_program_byte()` and `flash_erase_sector()` refuse everything but its

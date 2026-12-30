@@ -43,7 +43,7 @@ tap = subprocess.Popen([sys.executable, ROOT / "emulator/tap.py", "192.168.0.10/
 tap.stdout.readline()
 os.environ["RTL51_ONE_HOST"] = "1"
 os.environ["RTL51_PORT"] = "2=127.0.0.1:4000,peer=127.0.0.1:4001 " + " ".join(f"{p}=127.0.0.1:40{p}0,peer=127.0.0.1:40{p}1" for p in (3, 4, 5))
-from emulator import LABEL, Switch, change, flash, login  # noqa: E402
+from emulator import LABEL, WITH_PAGE, Switch, change, flash, login  # noqa: E402
 from port22 import Announcements, hangs_up, knock, order  # noqa: E402
 
 DEFAULT = bytes.fromhex("ba86f2bbe107c7c57eb5f2690775c712")
@@ -295,7 +295,6 @@ class Adoption(unittest.TestCase):
 
     def start(self, s):
         s.up()
-        self.assertEqual(json.loads(s.http("GET", "/status")[1])["controller"], "192.168.0.10")
 
     def adopt(self, s):
         self.start(s)
@@ -307,7 +306,7 @@ class Adoption(unittest.TestCase):
     def test_adoption_config_and_forget(self):
         self.told()
         c = self.c
-        with Switch(flash()) as s:
+        with Switch(flash(WITH_PAGE)) as s:
             said = self.adopt(s)
             self.assertEqual((said["mac"], said["default"], said["ip"], said["inform_url"]),
                              ("02:00:00:00:01:05", False, "192.168.0.239", "http://192.168.0.10:8080/inform"))
@@ -365,7 +364,7 @@ class Adoption(unittest.TestCase):
             self.assertEqual(reach(b, b"unknown", 77), [None, None])
             self.assertEqual(reach(a, b"wrong", 1), [None, None])
 
-        with Switch(flash()) as s:
+        with Switch(flash(WITH_PAGE)) as s:
             self.adopt(s)
             self.assertEqual(reach(a, b"flat"), [0, 0])
             self.assertEqual(reach(a, b"flat tagged", 77), [77, 77])
@@ -434,7 +433,7 @@ class Adoption(unittest.TestCase):
             sender.send(text)
             return [p.got(text) for p in ports if p is not sender]
 
-        with Switch(flash()) as s:
+        with Switch(flash(WITH_PAGE)) as s:
             self.adopt(s)
             now = set_ports("2", """switch.port.1.autoneg=disabled
 switch.port.1.speed=100
@@ -519,7 +518,7 @@ switch.port.4.stormctrl.ucast=9000
         self.told()
         c = self.c
         trace = Trace(self)
-        with Switch(flash()) as s:
+        with Switch(flash(WITH_PAGE)) as s:
             self.adopt(s)
             self.assertNotIn(0x1B08, dict(x for x in trace.writes() if x[1]))
             c.queue.append(c.message("cmd", cmd="set-locate"))
@@ -962,7 +961,7 @@ switch.port.4.stormctrl.ucast=9000
         self.told()
         c = self.c
         c.noop = 60
-        with Switch(flash()) as s:
+        with Switch(flash(WITH_PAGE)) as s:
             said = self.adopt(s)
             to = said["connect_request_ip"], said["connect_request_port"]
             self.assertEqual(to, ("192.168.0.239", 3478))
@@ -1065,7 +1064,7 @@ switch.port.4.stormctrl.ucast=9000
         self.addCleanup(ask.close)
         ask.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         ask.bind(("192.168.0.10", 0))
-        with Switch(flash()) as s:
+        with Switch(flash(WITH_PAGE)) as s:
             s.up()
             now = lambda: json.loads(s.http("GET", "/status")[1])["controller"]  # noqa: E731
             self.assertEqual(now(), "192.168.0.1")
@@ -1113,7 +1112,7 @@ switch.port.4.stormctrl.ucast=9000
         heard = Announcements()
         self.addCleanup(heard.s.close)
         self.c.key = KEY
-        with Switch(flash()) as s:
+        with Switch(flash(WITH_PAGE)) as s:
             s.up()
             said = heard.next()
             self.assertIn("tls: ready", s.log())             # not before it can be adopted this way
@@ -1160,7 +1159,7 @@ switch.port.4.stormctrl.ucast=9000
 
     def test_failed_connections_leave_room_for_a_good_one(self):
         self.c.key = KEY
-        with Switch(flash()) as s:
+        with Switch(flash(WITH_PAGE)) as s:
             s.up()
             self.assertRaises(ConnectionRefusedError, knock)             # it is not ready yet
             self.ready(s)
@@ -1247,7 +1246,7 @@ switch.port.4.stormctrl.ucast=9000
         self.addCleanup(os.environ.pop, "RTL51_NO_DHCP")
         router = Router(3, "198.51.100.7")
         self.addCleanup(router.s.close)
-        with Switch(flash()) as s:
+        with Switch(flash(WITH_PAGE)) as s:
             s.up()
             end = time.monotonic() + 20
             while not router.asked and time.monotonic() < end:
@@ -1274,7 +1273,7 @@ switch.port.4.stormctrl.ucast=9000
         dns = b"\0\0\x81\x80\0\1\0\1\0\0\0\0\5unifi\0\0\1\0\1\xc0\x0c\0\1\0\1\0\0\0\x3c\0\4\xc0\xa8\0\x0a"
         kinds = [lldp, arp, ipv4(1, b"\x08\0\0\0abcdefgh"), ipv4(6, tcp(80, 2) + b"\2\4\5\xb4"), ipv4(6, tcp(80, 24) + b"GET / HTTP/1.0\r\n\r\n"),
                  udp(a.mac, me, "192.168.0.1", ip, 53, 53124, dns), udp(a.mac, b"\xff" * 6, "192.168.0.1", "255.255.255.255", 67, 68, bytes(236) + b"\x63\x82\x53\x63\x35\1\2\xff")]
-        with Switch(flash()) as s:
+        with Switch(flash(WITH_PAGE)) as s:
             self.adopt(s)
             for n in range(6000):
                 f = bytearray(r.choice(kinds))
@@ -1300,7 +1299,7 @@ switch.port.4.stormctrl.ucast=9000
         c = self.c
         for bad in ("switch.vlan.1.port.2.mode=exclude\n", "switch.port.2.status=disabled\n"):
             with self.subTest(bad):
-                with Switch(flash()) as s:
+                with Switch(flash(WITH_PAGE)) as s:
                     c.key = None
                     c.ivs.clear()                                # another switch, fresh from the factory like the first
                     self.adopt(s)
@@ -1320,7 +1319,7 @@ switch.port.4.stormctrl.ucast=9000
         """While it trickles in, the switch reports to the controller, and writes that text with the same tools."""
         self.told()
         c = self.c
-        with Switch(flash()) as s:
+        with Switch(flash(WITH_PAGE)) as s:
             self.adopt(s)
             with socket.create_connection(("192.168.0.239", 80), timeout=30) as page:
                 page.sendall(f"GET /status HTTP/1.0\r\nAuthorization: {login(LABEL)['Authorization']}\r\n".encode())
@@ -1343,7 +1342,7 @@ switch.port.4.stormctrl.ucast=9000
     def test_two_requests_at_once(self):
         """The page asks for the state every three seconds, also in the moment when somebody presses a button."""
         ask = lambda path: f"GET {path} HTTP/1.0\r\nAuthorization: {login(LABEL)['Authorization']}\r\n\r\n".encode()  # noqa: E731
-        with Switch(flash()) as s:
+        with Switch(flash(WITH_PAGE)) as s:
             s.up()
             for _ in range(10):
                 with socket.create_connection(("192.168.0.239", 80), timeout=20) as first, socket.socket() as second:
@@ -1358,11 +1357,17 @@ switch.port.4.stormctrl.ucast=9000
                     second.sendall(ask("/status"))
                     self.assertIn(b" 200 ", second.recv(100))
 
+    def test_there_is_no_page(self):
+        with Switch(flash()) as s:                               # before anybody has connected to another port, too
+            s.up()
+            with self.assertRaises(ConnectionRefusedError):
+                socket.create_connection(("192.168.0.239", 80), timeout=5)
+
     def test_the_same_connection_asked_for_twice(self):
         """A SYN that comes again is answered with the same number: they may have the first answer already."""
         a = Port(3)
         self.addCleanup(a.s.close)
-        with Switch(flash()) as s:
+        with Switch(flash(WITH_PAGE)) as s:
             s.up()
             for _ in range(4):
                 a.raw(tcp(a.mac, bytes.fromhex("020000000105"), "192.168.0.77", "192.168.0.239", struct.pack(">HHIIBBHHH", 5555, 80, 1, 0, 0x50, 2, 1000, 0, 0)))
@@ -1376,7 +1381,7 @@ switch.port.4.stormctrl.ucast=9000
         a = Port(3)
         self.addCleanup(a.s.close)
         segment = struct.pack(">HHIIBBHHH", 5555, 80, 1, 0, 0xF0, 2, 1000, 0, 0x0303) + bytes([3, 255, 3, 254]) + bytes(36)
-        with Switch(flash()) as s:
+        with Switch(flash(WITH_PAGE)) as s:
             s.up()
             self.assertEqual(s.http("GET", "/status")[0], 200)
             for _ in range(3):
@@ -1476,7 +1481,7 @@ switch.port.4.stormctrl.ucast=9000
             press = pathlib.Path(d) / "press"
             os.environ["RTL51_PRESS"] = str(press)
             self.addCleanup(os.environ.pop, "RTL51_PRESS")
-            with Switch(flash()) as s:
+            with Switch(flash(WITH_PAGE)) as s:
                 self.adopt(s)
                 c.queue.append(c.setparam("2" * 16, system_cfg=VLANS + "switch.port.4.status=disabled\n"))
                 s.wait("the new network works")

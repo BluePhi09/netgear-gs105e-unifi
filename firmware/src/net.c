@@ -402,6 +402,7 @@ static void drop(void)
     tcp.state = TCP_LISTEN;
 }
 
+#ifdef WEB
 void tcp_answer(const __xdata uint8_t *data, uint16_t len)
 {
     tcp_use(HTTP);
@@ -413,6 +414,7 @@ bool tcp_idle(void)
     tcp_use(HTTP);
     return tcp.state == TCP_LISTEN;
 }
+#endif
 
 void tls_say(const __xdata uint8_t *data, uint16_t len, bool close) __banked
 {
@@ -464,7 +466,10 @@ static void tcp_in(uint16_t len)
     bool ours;
     if (len < 20 || header < 20 || header > len || !same(rx_frame + IP_DST, my_ip, 4)) return;
     data = len - header;
-    if (get16(t + 2) == HTTP || get16(t + 2) == TLS) tcp_use(get16(t + 2));
+#ifdef WEB
+    if (get16(t + 2) == HTTP) tcp_use(HTTP);
+#endif
+    if (get16(t + 2) == TLS) tcp_use(TLS);
     ours = tcp.state != TCP_LISTEN && get16(t) == tcp.port && same(rx_frame + IP_SRC, tcp.ip, 4);
     if (client_local && get16(t + 2) == client_local) {
         client_in(len);
@@ -534,7 +539,9 @@ static void tcp_in(uint16_t len)
         tcp.state = TCP_OPEN;
         guard_connected();
         if (tcp.server == TLS) tls_open();
+#ifdef WEB
         else http_open();
+#endif
     } else if (tcp.answered && ack != tcp.seq) {
         uint32_t confirmed = ack - tcp.seq;
         if (confirmed > (uint32_t)tcp.segment + tcp.fin_sent) return;       // never sent
@@ -563,7 +570,9 @@ static void tcp_in(uint16_t len)
         tcp.ack += data;
         tcp.got_data = true;
         if (tcp.server == TLS) tls_data(t + header, data);
+#ifdef WEB
         else if (!tcp.answered) http_data(t + header, data);
+#endif
     }
     if (flags & FIN) {
         tcp.ack++;
@@ -616,8 +625,10 @@ void net_start(void)
         for (i = 0; i < 6; i++) my_mac[i] = spare[i];
         put_text("mac: none in the flash, using 02:47:53:31:30:35\n");
     }
-    tcp.server = HTTP;
-    waiting.server = TLS;
+    tcp.server = TLS;
+#ifdef WEB
+    waiting.server = HTTP;
+#endif
     dhcp_id = get32(my_mac + 2);
     dhcp_next = 2;                           // the ports need a moment to come up
 }

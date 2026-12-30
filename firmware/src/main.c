@@ -61,11 +61,15 @@ void main(void)
     network_start();
     network_apply(&settings.network);
     net_start();
+#ifdef WEB
     http_start();
+#endif
     for (;;) {
         time_poll();
         net_poll();
+#ifdef WEB
         http_poll();
+#endif
         tls_poll();
         inform_poll();
         button_poll();
