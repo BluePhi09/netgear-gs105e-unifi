@@ -16,12 +16,17 @@ void inform_poll(void);
 void lights_poll(void);
 void inform_controller(__xdata uint8_t *ip);     // the address in use
 void inform_soon(void);
+void inform_wake(uint16_t len);          // a UDP packet, in rx_frame
 
 // What the controller says when it does not wait for an inform but connects to us (tls.c). It came from the address `from`.
 bool inform_adopt(__xdata uint8_t *words, const __xdata uint8_t *from) __banked;
 
-#define INFORM_SIZE 18000               // with all the rest, this firmware's data ends below 0x7FC0
-#define INFORM_FIRST 10808              // what is needed of it until a controller has adopted the switch; the rest is lent.h's
-extern __xdata uint8_t inform_buffer[INFORM_SIZE + 1];
+// Holds an inform until it has been sent, then what is read from the answer. Until a controller has adopted the switch, an
+// inform is short, and the part from INFORM_FIRST on is lent.h's.
+#define INFORM_FIRST 5688
+#define INFORM_SIZE 12684
+extern __xdata uint8_t inform_buffer[INFORM_SIZE];
+
+void inform_data(__xdata uint8_t *data, uint16_t len);     // the next part of the answer
 
 #endif

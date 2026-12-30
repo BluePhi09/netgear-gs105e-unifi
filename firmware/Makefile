@@ -14,7 +14,7 @@ VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 COMMON := main hw gcm text
 LOW := neighbors
 FAR := config loops stp tls p256 sha256 random page
-ASM := start field block
+ASM := start field block cipher
 BANKED := switch net client guard http settings inform network dns discover probe
 # --nogcse: with it on, SDCC 4.6.0 takes a parameter's old value after a loop that changed it (docs/compiler.md)
 FLAGS := -mmcs51 --nogcse --model-large --std-c23 --opt-code-size --Werror -DVERSION='"$(VERSION)"' $(EXTRA)

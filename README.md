@@ -21,6 +21,7 @@ USW Flex Mini. No bridge, no container, no cloud: the switch speaks UniFi's prot
 - Port lights off; they still come on for locate, and for 20 seconds when something is plugged in. The power light
   cannot be switched off
 - A config that cuts the switch off from its controller is undone after 150 seconds
+- What is changed in UniFi arrives within about a second: the controller wakes the switch as it does with its own
 - A small web page with port state, controller address, password, and a way back to Netgear's firmware
 
 Not supported: IGMP snooping (a Flex Mini has none either), firmware updates from UniFi (the command is ignored), SSH,

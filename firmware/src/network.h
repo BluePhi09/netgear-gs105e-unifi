@@ -44,7 +44,23 @@ typedef struct {
 } network_t;
 
 void network_defaults(__xdata network_t *n) __banked;
-bool network_parse(const __xdata uint8_t *config, __xdata network_t *n) __banked;   // false: not something this switch can do
+
+// A config is read line by line, as it comes from the controller, into `reading`: start, each line with a zero at its end,
+// and end, which says false when it is not something this switch can do. `reading` shares inform_buffer with other things.
+typedef struct {
+    network_t network;             // the result, after the end
+    uint16_t id[VLANS];
+    uint8_t usual[VLANS];          // 0 not in it, 1 tagged, 2 untagged
+    uint8_t special[VLANS];        // ports that differ
+    uint8_t tagged[VLANS], untagged[VLANS], off[VLANS];
+    uint8_t by_hand, half, percent;       // ports without autonegotiation, half duplex, storm limits in percent
+    uint8_t rate[PORTS];
+    bool too_many;                 // VLANs
+} reading_t;
+#define reading (*(__xdata reading_t *)inform_buffer)
+void network_read_start(void) __banked;
+void network_read_line(const __xdata uint8_t *line) __banked;
+bool network_read_end(void) __banked;
 void network_start(void);          // once, before the first network_apply()
 void network_apply(const __xdata network_t *n) __reentrant;
 void network_ports(void) __banked __reentrant; // speed, and on or off, for the ports where that has changed

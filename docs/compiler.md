@@ -36,5 +36,5 @@ choose what zero means.
 The compiler keeps intermediate results in the 128 bytes that can be reached fastest, each function in its own, and they
 are full. When the linker says `Could not get .. consecutive bytes in internal RAM`, take a big expression apart, or mark a
 function that need not be fast `__reentrant`: it keeps them on the stack. The stack begins behind these bytes and must
-not be past `0xA0` when `field.asm` and `block.asm` work there; `block.asm` looks at it, and `build/firmware.mem` says where
+not be past `0xA0` when `field.asm`, `block.asm` and `cipher.asm` work there; the last two look at it, and `build/firmware.mem` says where
 the stack begins.

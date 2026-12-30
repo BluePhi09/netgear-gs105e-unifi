@@ -57,7 +57,7 @@ class Controller:
         self.key, self.adopt, self.queue, self.informs, self.ivs, self.last = None, False, [], [], set(), b""
         self.errors = []                 # what was wrong with packets; the test looks at the end
         self.clock = 1797813601677
-        self.replay = None
+        self.replay, self.noop, self.damage = None, 5, None
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -106,7 +106,7 @@ class Controller:
             return 404, b""
         if self.replay:
             return self.seal(packet, key, self.replay)
-        return self.seal(packet, key, self.queue.pop(0) if self.queue else {"_type": "noop", "interval": 5})
+        return self.seal(packet, key, self.queue.pop(0) if self.queue else {"_type": "noop", "interval": self.noop})
 
     def setparam(self, version, extra="", **more):
         self.clock += 1000
@@ -121,7 +121,10 @@ class Controller:
         text = json.dumps(message).encode()
         iv = os.urandom(16)
         head = packet[:14] + b"\0\x09" + iv + (1).to_bytes(4) + (len(text) + 16).to_bytes(4)
-        return 200, head + AESGCM(key).encrypt(iv, text, head)
+        sealed = head + AESGCM(key).encrypt(iv, text, head)
+        if self.damage:
+            sealed, self.damage = self.damage(sealed), None
+        return 200, sealed
 
     def until(self, what, check, seconds=60):
         end = time.monotonic() + seconds
@@ -878,6 +881,61 @@ switch.port.4.stormctrl.ucast=9000
             # Spanning tree of the switches around passes
             b.raw(bytes.fromhex("0180c2000000") + b.mac + b"\0\x26\x42\x42\x03 bpdu")
             self.assertTrue(any(b" bpdu" in f for f in d.frames(2)))
+
+    def test_the_controller_wakes_it(self):
+        self.told()
+        c = self.c
+        c.noop = 60
+        with Switch(flash()) as s:
+            said = self.adopt(s)
+            to = said["connect_request_ip"], said["connect_request_port"]
+            self.assertEqual(to, ("192.168.0.239", 3478))
+            time.sleep(5)
+            wake = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self.addCleanup(wake.close)
+            n = len(c.informs)
+            for other in (b"\x88\x88\0\0", b"\0\1\0\0" + bytes(16)):          # too short, and something else
+                wake.sendto(other, to)
+            time.sleep(6)
+            self.assertEqual(len(c.informs), n)
+            c.queue.append(c.setparam("2" * 16, system_cfg="resolv.host.1.name=Office\n"))
+            wake.sendto(b"\x88\x88\0\0" + bytes(16), to)
+            c.until("the name", lambda _, m: m["hostname"] == "Office" and m["cfgversion"] == "2" * 16, 15)
+            time.sleep(3)
+            n = len(c.informs)
+            for _ in range(200):                                 # a flood of them
+                wake.sendto(b"\x88\x88\0\0" + bytes(16), to)
+                time.sleep(0.05)
+            self.assertLessEqual(len(c.informs) - n, 14)
+            self.assertEqual(json.loads(s.http("GET", "/status")[1])["unifi"], "connected")
+
+    def test_answers_longer_than_the_memory(self):
+        self.told()
+        c = self.c
+        with Switch(flash()) as s:
+            self.adopt(s)
+            filler = "".join(f"unknown.{i}=" + "x" * (i % 300) + "\n" for i in range(400))
+            self.assertGreater(len(filler), 45000)
+            config = lambda name: f"resolv.host.1.name={name}\n" + filler + VLANS + "switch.port.4.pvid=30"  # noqa: E731
+            # Right up to the end, and then not from the controller: nothing of it may count
+            for n, damage in enumerate((lambda p: p[:-1] + bytes([p[-1] ^ 1]), lambda p: p[:-20], lambda p: p + b"x",
+                                        lambda p: p[:3000] + bytes([p[3000] ^ 4]) + p[3001:])):
+                c.damage = damage
+                c.queue.append(c.setparam("a" * 16, system_cfg=config("Wrong")))
+                s.wait("unreadable answer", n + 1)
+                said = c.until("the next inform", lambda _, m: True)
+                self.assertEqual((said["hostname"], said["cfgversion"]), ("gs105e", "1" * 16))
+            self.assertNotIn("network: VLANs 02", s.log())
+            c.queue.append(c.setparam("2" * 16, system_cfg=config("Office")))
+            c.until("the config", lambda _, m: m["hostname"] == "Office" and m["cfgversion"] == "2" * 16)
+            self.assertIn("network: VLANs 02", s.log())
+            # The same names further in, a value that is no text, and characters written as numbers
+            c.queue.append({"x": {"system_cfg": "resolv.host.1.name=Wrong\n", "cfgversion": "b"}, "y": ["mgmt_cfg", "cfgversion=b"],
+                            **c.setparam("3" * 16, system_cfg="resolv.host.1.name=\u0041b\u2013\n")})
+            c.until("the name", lambda _, m: m["cfgversion"] == "3" * 16 and m["hostname"] == "Ab")
+            c.queue.append(c.setparam("4" * 16, system_cfg=None))
+            time.sleep(8)
+            self.assertEqual(c.until("an inform", lambda _, m: True)["cfgversion"], "3" * 16)
 
     def test_fixed_address(self):
         self.told()

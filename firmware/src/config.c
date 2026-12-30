@@ -1,6 +1,7 @@
 // Reads the controller's system_cfg. In a file of its own because network.c's bank is full.
 #include <string.h>
 #include "hw.h"
+#include "inform.h"
 #include "network.h"
 #include "stp.h"
 #include "switch.h"
@@ -30,7 +31,7 @@ static bool word(const __code char *w)
     return true;
 }
 
-static bool last(const __code char *w) { return word(w) && (!*at || *at == '\n'); }
+static bool last(const __code char *w) { return word(w) && !*at; }
 
 static uint32_t number(void)       // 9999999 for more than that
 {
@@ -78,18 +79,12 @@ static void left_out(__xdata network_t *n, uint8_t p, const __code char *what)
 }
 
 static __xdata uint16_t speed;
-static __xdata uint8_t by_hand, half, percent;     // ports without autonegotiation, half duplex, storm limits in percent
-static __xdata uint8_t rate[PORTS];
-
-// Behind the config that is being read, which the caller keeps in tx_buffer: nothing is sent meanwhile
-typedef struct {
-    uint16_t id[VLANS];
-    uint8_t usual[VLANS];          // 0 not in it, 1 tagged, 2 untagged
-    uint8_t special[VLANS];        // ports that differ
-    uint8_t tagged[VLANS], untagged[VLANS], off[VLANS];
-} table_t;
-#define table (*(__xdata table_t *)(tx_buffer + sizeof(network_t)))
-_Static_assert(sizeof(network_t) + sizeof(table_t) <= FRAME_MAX, "does not fit into tx_buffer");
+#define by_hand reading.by_hand
+#define half reading.half
+#define percent reading.percent
+#define rate reading.rate
+#define table reading
+#define result (&reading.network)
 
 static void port_line(__xdata network_t *n, uint8_t p)
 {
@@ -128,48 +123,58 @@ static void port_line(__xdata network_t *n, uint8_t p)
     }
 }
 
-bool network_parse(const __xdata uint8_t *config, __xdata network_t *n) __banked
+void network_read_start(void) __banked
 {
-    uint8_t v, p, bit;
-    uint16_t i;
-    memset(&table, 0, sizeof table);
-    memset(rate, 0, PORTS);
-    by_hand = half = percent = 0;
-    network_defaults(n);
+    memset(&reading, 0, sizeof reading);
+    network_defaults(result);
+}
 
-    at = config;
-    while (*at) {
-        if (word("switch.vlan.")) {
-            i = small();
-            if (!i || i > VLANS) return cannot("more than 32 VLANs");
-            v = i - 1;
-            if (word(".id=")) table.id[v] = small();
-            else if (last(".status=disabled")) table.off[v] = 1;
-            else if (word(".mode=")) table.usual[v] = last("tagged") ? 1 : last("untagged") ? 2 : 0;
-            else if (word(".port.")) {
-                i = small() - 1;
-                p = i < PORTS ? i : PORTS;          // port 257 is not port 1
-                if (p < PORTS && word(".mode=")) {
-                    bit = 1 << p;
-                    table.special[v] |= bit;
-                    if (last("tagged")) table.tagged[v] |= bit;
-                    else if (last("untagged")) table.untagged[v] |= bit;
-                }
-            }
-        } else if (word("switch.port.")) {
-            i = small() - 1;
-            if (i < PORTS) port_line(n, (uint8_t)i);
-        } else if (word("switch.stp.version=")) n->stp = last("rstp") ? STP_RAPID : last("stp") ? STP_OLD : STP_OFF;
-        else if (word("switch.stp.priority=")) n->stp_priority = small() >> 12;
-        else if (word("switch.managementvlan=")) n->management = small();
-        else if (word("netconf.1.ip=")) parse_ip(at, n->ip);
-        else if (word("netconf.1.netmask=")) parse_ip(at, n->netmask);
-        else if (word("route.1.gateway=")) parse_ip(at, n->gateway);
-        else if (word("resolv.host.1.name=")) name(n->name);
-        while (*at && *at++ != '\n') {}
-        time_poll();
+static void vlan_line(void)
+{
+    uint8_t v, bit;
+    uint16_t i = small();
+    if (!i || i > VLANS) {
+        reading.too_many = true;
+        return;
     }
+    v = i - 1;
+    if (word(".id=")) table.id[v] = small();
+    else if (last(".status=disabled")) table.off[v] = 1;
+    else if (word(".mode=")) table.usual[v] = last("tagged") ? 1 : last("untagged") ? 2 : 0;
+    else if (word(".port.")) {
+        i = small() - 1;                    // port 257 is not port 1
+        if (i < PORTS && word(".mode=")) {
+            bit = 1 << (uint8_t)i;
+            table.special[v] |= bit;
+            if (last("tagged")) table.tagged[v] |= bit;
+            else if (last("untagged")) table.untagged[v] |= bit;
+        }
+    }
+}
 
+void network_read_line(const __xdata uint8_t *line) __banked
+{
+    __xdata network_t *n = result;
+    uint16_t i;
+    at = line;
+    if (word("switch.vlan.")) vlan_line();
+    else if (word("switch.port.")) {
+        i = small() - 1;
+        if (i < PORTS) port_line(n, (uint8_t)i);
+    } else if (word("switch.stp.version=")) n->stp = last("rstp") ? STP_RAPID : last("stp") ? STP_OLD : STP_OFF;
+    else if (word("switch.stp.priority=")) n->stp_priority = small() >> 12;
+    else if (word("switch.managementvlan=")) n->management = small();
+    else if (word("netconf.1.ip=")) parse_ip(at, n->ip);
+    else if (word("netconf.1.netmask=")) parse_ip(at, n->netmask);
+    else if (word("route.1.gateway=")) parse_ip(at, n->gateway);
+    else if (word("resolv.host.1.name=")) name(n->name);
+}
+
+bool network_read_end(void) __banked
+{
+    __xdata network_t *n = result;
+    uint8_t v, p, bit;
+    if (reading.too_many) return cannot("more than 32 VLANs");
     if (is_set(n->ip) && !is_set(n->netmask)) return cannot("an address without a netmask");
     for (p = 0; p < PORTS; p++) {
         bit = 1 << p;

@@ -597,6 +597,7 @@ static void ip_in(uint16_t len)
     if (rx_frame[IP_PROTO] == 17) {
         if (total >= 8 && get16(rx_frame + L4) == 53) dns_in(total);
         discover_in(total);
+        inform_wake(total);
         if (total >= 8 && get16(rx_frame + L4 + 2) == 68 && get16(rx_frame + L4) == 67) dhcp_in(total);
         return;
     }
