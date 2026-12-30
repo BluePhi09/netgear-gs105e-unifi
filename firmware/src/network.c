@@ -1,6 +1,7 @@
 #include <string.h>
 #include "sfr.h"      // before net.h: its IP register gives way to our IP offset
 #include "hw.h"
+#include "lag.h"
 #include "loops.h"
 #include "net.h"
 #include "network.h"
@@ -125,7 +126,7 @@ void network_ports(void) __banked __reentrant
 void network_paths(void) __banked __reentrant
 {
     const __xdata network_t *n = &settings.network;
-    uint8_t p, blocked = loops_quiet, mirror = n->mirror_to ? 1 << (n->mirror_to - 1) : 0;
+    uint8_t p, blocked = lag_blocked | loops_quiet, mirror = n->mirror_to ? 1 << (n->mirror_to - 1) : 0;
     for (p = 0; p < PORTS; p++) {
         uint8_t bit = 1 << p, to = CPU | (0x3F & ~blocked);
         if (n->isolated & bit) to &= ~(n->isolated & ~mirror);
@@ -144,7 +145,7 @@ static __xdata bool placed;
 void network_apply(const __xdata network_t *n) __reentrant
 {
     uint16_t now = n->count ? n->management : 0;
-    uint8_t v, k, p, protected = 0;
+    uint8_t v, k, p, protected = 0, members = 0;
     if (n->count) {
         for (v = 0; v < n->count; v++) {
             uint8_t cpu = n->vlan[v].id == n->management ? CPU : 0;
@@ -180,10 +181,12 @@ void network_apply(const __xdata network_t *n) __reentrant
         reg_write(0x038D + (p << 1), limit >> 16);
         storms(p, &n->port[p]);
         if (n->port[p].link & LOOP_PROTECTION && !(n->off & bit)) protected |= bit;
+        if (n->port[p].link & AGGREGATED) members |= bit;
     }
     reg_write(0x12FB, n->mirror_to ? 1 << (n->mirror_from - 1) : 0);
     if (n->mirror_to) reg_write(0x121C, 0x0E00 | (n->mirror_to - 1) << 4 | (n->mirror_from - 1));      // both directions
 
+    lag_set(members);
     stp_set();
     network_paths();
     loops_watch(protected);

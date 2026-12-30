@@ -2,6 +2,7 @@
 #include <string.h>
 #include "hw.h"
 #include "inform.h"
+#include "lag.h"
 #include "network.h"
 #include "stp.h"
 #include "switch.h"
@@ -82,6 +83,7 @@ static __xdata uint16_t speed;
 #define by_hand reading.by_hand
 #define half reading.half
 #define percent reading.percent
+#define second_lag reading.second_lag
 #define rate reading.rate
 #define table reading
 #define result (&reading.network)
@@ -105,7 +107,10 @@ static void port_line(__xdata network_t *n, uint8_t p)
     else if (last(".opmode=mirror")) {
         if (n->mirror_to) left_out(n, p, "a second mirror");
         else n->mirror_to = p + 1;
-    } else if (last(".opmode=aggregate")) left_out(n, p, "aggregation");
+    } else if (last(".opmode=aggregate")) port->link |= AGGREGATED;
+    else if (word(".lag=")) {
+        if (small() != 1) second_lag |= bit;
+    }
     else if (word(".mirror_port=")) {
         speed = small();
         rate[p] = (rate[p] & 0x0F) | (speed > PORTS ? 0xF0 : (uint8_t)speed << 4);       // 15: "this mirror" cannot be done
@@ -185,6 +190,10 @@ bool network_read_end(void) __banked
         if (percent & bit && n->port[p].storms) {
             n->port[p].storms = 0;
             left_out(n, p, "storm control in percent");
+        }
+        if (second_lag & bit && n->port[p].link & AGGREGATED) {
+            n->port[p].link = n->port[p].link & ~AGGREGATED | LOOP_PROTECTION;      // its cables would be a loop
+            left_out(n, p, "a second aggregation");
         }
         if (n->port[p].native - 1 > 4093) return cannot("this native VLAN");
     }

@@ -17,7 +17,8 @@ typedef struct {
 #define LINK_FULL 4                // with 1, 2, 3 for 10, 100, 1000 Mbit/s; 0 is autonegotiation
 #define LINK 7
 #define LOOP_PROTECTION 8          // beside them in `link`, so the settings of older versions still fit
-#define NO_STP 16                  // spanning tree is off at this port
+#define AGGREGATED 16
+#define NO_STP 64                  // spanning tree is off at this port
 #define LEFT_OUT 32                // something the controller wants of this port cannot be done, and the rest was applied
 enum { STORM_BROADCAST, STORM_MULTICAST, STORM_UNICAST, STORMS };
 
@@ -53,7 +54,7 @@ typedef struct {
     uint8_t usual[VLANS];          // 0 not in it, 1 tagged, 2 untagged
     uint8_t special[VLANS];        // ports that differ
     uint8_t tagged[VLANS], untagged[VLANS], off[VLANS];
-    uint8_t by_hand, half, percent;       // ports without autonegotiation, half duplex, storm limits in percent
+    uint8_t by_hand, half, percent, second_lag;       // ports without autonegotiation, half duplex, storm limits in percent
     uint8_t rate[PORTS];
     bool too_many;                 // VLANs
 } reading_t;

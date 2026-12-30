@@ -6,6 +6,7 @@
 // looked at again when something has changed.
 #include <string.h>
 #include "hw.h"
+#include "lag.h"
 #include "net.h"
 #include "settings.h"
 #include "stp.h"
@@ -51,12 +52,24 @@ static __xdata uint8_t last_look;
 static __xdata bool turn;
 static __xdata uint32_t last_second;
 
+// Ports that are bundled are one here: the lowest one stands for them.
+static uint8_t group(uint8_t p) __reentrant
+{
+    uint8_t bit = 1 << p;
+    if (!(lag_members & bit)) return bit;
+    return lag_members & (bit - 1) ? 0 : lag_members & ~lag_blocked;
+}
+
 static void chip(void) __reentrant
 {
     uint16_t now = 0;
-    uint8_t p;
-    for (p = 0; p < PORTS; p++)
-        if (stp_ports >> p & 1) now |= (uint16_t)(3 ^ tree[p].state) << (p << 1);
+    uint8_t p, q;
+    for (p = 0; p < PORTS; p++) {
+        q = p;
+        if (lag_members >> p & 1)
+            for (q = 0; !(lag_members >> q & 1); q++) {}
+        if (stp_ports >> q & 1) now |= (uint16_t)(3 ^ tree[q].state) << (p << 1);
+    }
     if (now == stp_closed) return;
     stp_closed = now;
     reg_write(0x0A00, ~now);
@@ -75,7 +88,7 @@ static void changed(uint8_t from, bool there_too) __reentrant
     for (p = 0; p < PORTS; p++) {
         __xdata tree_t *o = &tree[p];
         if (!o->up || o->edge || o->role != ROOT && o->role != DESIGNATED) continue;
-        if (p != from) ports |= 1 << p;
+        if (p != from) ports |= group(p);
         else if (!there_too) continue;
         if (!o->change) {
             o->change = o->old ? MAX_AGE + DELAY : HELLO + 1;
@@ -93,7 +106,7 @@ static void enter(uint8_t p, uint8_t state) __reentrant
     t->wait = times.delay;
     if (state == DISCARDING) {
         t->agreed = false;
-        forget_addresses(1 << p);
+        forget_addresses(group(p));
     }
     t->say = true;
     chip();
@@ -216,7 +229,7 @@ static const __code uint8_t head[] = {
 static void say(uint8_t p)
 {
     __xdata uint8_t *f = tx_frame, *b = f + BODY;
-    uint8_t flags;
+    uint8_t flags, ports = group(p);
     t = &tree[p];
     t->say = false;
     if (t->old && t->role != DESIGNATED && (t->role != ROOT || !t->change)) return;
@@ -224,7 +237,7 @@ static void say(uint8_t p)
     memset(f, 0, 72);
     memcpy(f, head, sizeof head);
     memcpy(f + 6, my_mac, 6);
-    f[19] = 1 << p;
+    f[19] = ports & -ports;
     if (t->old && t->role == ROOT) {           // tells the root of the change
         f[21] = 7;
         b[3] = 0x80;
@@ -260,22 +273,25 @@ static uint8_t within(uint8_t v, uint8_t least, uint8_t most) { return v < least
 // Which ports have a link, and what they are to start with
 static void look(void) __reentrant
 {
-    uint8_t p, v;
+    uint8_t p, i, ports, up = 0;
     bool news = false;
+    for (p = 0; p < PORTS; p++)
+        if (reg_read(0x1352 + p) & 0x10) up |= 1 << p;
     for (p = 0; p < PORTS; p++) {
-        v = stp_ports >> p & 1 ? reg_read(0x1352 + p) : 0;
+        ports = stp_ports >> p & 1 ? group(p) & up : 0;
         t = &tree[p];
-        if (t->up == (v >> 4 & 1)) continue;
+        if (t->up == !!ports) continue;
         news = true;
         memset(t, 0, sizeof *t);
         t->state = DISCARDING;
-        if (!(v & 0x10)) {
+        if (!ports) {
             forget_addresses(1 << p);
             continue;
         }
         t->up = true;
         t->old = mode == STP_OLD;
-        t->full_duplex = v >> 2 & 1;
+        for (i = 0; !(ports >> i & 1); i++) {}
+        t->full_duplex = reg_read(0x1352 + i) >> 2 & 1;
         t->wait = DELAY;
     }
     if (news) {
@@ -308,7 +324,9 @@ void stp_in(uint16_t len) __banked __reentrant
     signed char than;
     bool same;
     if (!mode || p >= PORTS || len < 21) return;
-    if (!(stp_ports >> p & 1)) return;
+    if (lag_members & ~lag_blocked & 1 << p)
+        for (p = 0; !(lag_members >> p & 1); p++) {}
+    if (!(stp_ports >> p & 1) || !(group(p) >> rx_port & 1)) return;
     if (rx_frame[14] != 0x42 || rx_frame[15] != 0x42 || b[0] || b[1]) return;
     if (!tree[p].up) look();
     t = &tree[p];

@@ -311,7 +311,7 @@ class Adoption(unittest.TestCase):
             said = self.adopt(s)
             self.assertEqual((said["mac"], said["default"], said["ip"], said["inform_url"]),
                              ("02:00:00:00:01:05", False, "192.168.0.239", "http://192.168.0.10:8080/inform"))
-            self.assertEqual(said["switch_caps"]["feature_caps"], 1048684)
+            self.assertEqual(said["switch_caps"]["feature_caps"], 1056876)
             self.assertEqual([p["up"] for p in said["port_table"]], [True] * 5)
             self.assertEqual([p["is_uplink"] for p in said["port_table"]], [False, True, False, False, False])
             self.assertGreater(said["port_table"][1]["rx_bytes"], 1000)
@@ -494,7 +494,7 @@ switch.port.4.stormctrl.ucast=9000
             for n, (lines, why, port) in enumerate((
                 ("switch.port.4.opmode=mirror\nswitch.port.4.mirror_port=4\n", "this mirror", 4),
                 ("switch.port.4.opmode=mirror\nswitch.port.4.mirror_port=1\nswitch.port.5.opmode=mirror\nswitch.port.5.mirror_port=1\n", "a second mirror", 5),
-                ("switch.port.5.opmode=aggregate\n", "aggregation", 5),
+                ("switch.port.5.opmode=aggregate\nswitch.port.5.lag=2\n", "a second aggregation", 5),
                 ("switch.port.4.autoneg=disabled\nswitch.port.4.speed=2500\n", "this speed", 4),
                 ("switch.port.4.stormctrl.type=level\nswitch.port.4.stormctrl.bcast=10\n", "storm control in percent", 4),
             ), 6):
@@ -836,6 +836,82 @@ switch.port.4.stormctrl.ucast=9000
                 f[at + 267] &= 0x0F
         with Switch(f) as s:
             c.until("an inform", lambda _, m: m["cfgversion"] == "0123456789abcdef" and not m["default"])
+
+    def test_aggregation(self):
+        self.told()
+        c = self.c
+        a, b, d = ports = [Port(n) for n in (3, 4, 5)]
+        self.addCleanup(lambda: [p.s.close() for p in ports])
+        us = bytes.fromhex("020000000105")
+        other = bytes([2, 0, 0, 0, 9, 9])
+        heard, silent = {}, set()
+        got = {p: [] for p in ports}
+
+        def partner(p):                                       # LACP as the other side speaks it
+            while p.s.fileno() >= 0:
+                try:
+                    f = p.s.recv(2000)
+                except OSError:
+                    return
+                if f[12:15] != b"\x88\x09\1":
+                    got[p].append(f)
+                    continue
+                heard[p] = f
+                self.assertEqual((f[:6], f[16:18], f[36:38], f[56:58], len(f)), (bytes.fromhex("0180c2000002"), b"\1\x14", b"\2\x14", b"\3\x10", 124))
+                if p in silent:
+                    continue
+                me = b"\xff\xff" + other + b"\0\x09\0\xff\0" + bytes([p.n])
+                in_step = f[38:52] == me and f[32] & 8
+                p.raw(f[:6] + p.mac + b"\x88\x09\1\1\1\x14" + me + bytes([0x3D if in_step else 0x0D]) + bytes(3) + b"\2\x14" + f[18:36] + b"\3\x10" + bytes(66))
+
+        def arrives(sender, text, to=b"\xff" * 6):
+            sender.send(text, to=to)
+            time.sleep(1.5)
+            return [any(text in f for f in got[p]) for p in ports]
+
+        state = lambda m: [x["active"] for x in m["port_table"][2].get("lacp_state", [])]  # noqa: E731
+        lines = "".join(f"switch.port.{n}.opmode=aggregate\nswitch.port.{n}.lag=1\n" for n in (3, 4))
+        silent |= set(ports)
+        for p in ports:
+            threading.Thread(target=partner, args=(p,), daemon=True).start()
+        with Switch(flash()) as s:
+            self.adopt(s)
+            c.queue.append(c.setparam("2" * 16, system_cfg=VLANS_PLAIN + lines))
+            said = c.until("aggregation", lambda _, m: m["cfgversion"] == "2" * 16)
+            self.assertEqual([p["op_mode"] for p in said["port_table"]], ["switch", "switch", "aggregate", "aggregate", "switch"])
+            s.wait("the new network works")
+            # Nobody speaks LACP: one of the two works by itself, and what comes in at the other one goes nowhere
+            s.wait("lag: ports 00, blocked 08")
+            self.assertEqual(arrives(d, b"one way"), [True, False, True][:2] + [False])
+            self.assertEqual(arrives(b, b"blocked"), [False, False, False])
+            self.assertEqual(arrives(a, b"works"), [False, False, True])
+            # The other side speaks it at both
+            silent.clear()
+            s.wait("lag: ports 0c, blocked 00", 1)
+            said = c.until("both", lambda _, m: state(m) == [True, True])
+            self.assertEqual([f[32] & 0x3C for f in (heard[a], heard[b])], [0x3C, 0x3C])
+            self.assertEqual([f[20:26] for f in heard.values()], [us] * 2)
+            self.assertEqual(sum(arrives(d, b"once")), 1)                    # not twice
+            self.assertEqual(arrives(a, b"not back"), [False, False, True])
+            # What is for one device leaves by either, and by the one that is left when the other one is silent
+            a.mac = b.mac = other
+            arrives(a, b"here I am")
+            self.assertEqual(sum(arrives(d, b"to you", other)), 1)
+            c.queue.append(c.setparam("3" * 16, system_cfg=VLANS_PLAIN))
+            c.until("no aggregation", lambda _, m: m["cfgversion"] == "3" * 16 and m["port_table"][3]["op_mode"] == "switch")
+            self.assertEqual(arrives(d, b"to all"), [True, True, False])
+            # Port 5 stands by for port 4, and takes over when nobody is behind that any more
+            c.queue.append(c.setparam("4" * 16, system_cfg=VLANS_PLAIN + lines.replace("port.3", "port.5")))
+            c.until("aggregation with port 5", lambda _, m: m["cfgversion"] == "4" * 16)
+            s.wait("lag: ports 08, blocked 10")
+            self.assertEqual(heard[d][32] & 0x38, 0)
+            self.assertEqual(arrives(a, b"by port 4"), [False, True, False])
+            self.assertEqual(arrives(d, b"standing by"), [False, False, False])
+            silent.add(b)
+            s.wait("lag: ports 10, blocked 08", seconds=200)
+            self.assertEqual(arrives(a, b"by port 5"), [False, False, True])
+            silent.clear()
+            s.wait("lag: ports 08, blocked 10", 2, seconds=60)
 
     def test_neighbors(self):
         self.told()

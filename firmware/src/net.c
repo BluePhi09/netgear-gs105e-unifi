@@ -6,6 +6,7 @@
 #include "guard.h"
 #include "hw.h"
 #include "inform.h"
+#include "lag.h"
 #include "loops.h"
 #include "neighbors.h"
 #include "net.h"
@@ -642,6 +643,7 @@ void net_poll(void)
         }
         if (same(rx_frame, to_switches, 6)) stp_in(len);
         if (get16(rx_frame + ETH_TYPE) == 0x88CC) lldp_in(len);
+        if (get16(rx_frame + ETH_TYPE) == 0x8809) lag_in(len);
         if (get16(rx_frame + ETH_TYPE) == LOOPS_TYPE && len >= 19) loops_in();
         if (rx_port < PORTS && STP_STATE(rx_port) != FORWARDING) continue;        // the chip passes on what comes in on a closed port, too
         if (!(rx_frame[0] & 1) && !same(rx_frame, my_mac, 6)) continue;

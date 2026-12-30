@@ -14,6 +14,7 @@ USW Flex Mini. No bridge, no container, no cloud: the switch speaks UniFi's prot
 - Spanning tree, RSTP and STP: of several ways to the same place one is used and the others wait. Off at single ports,
   priority as in UniFi
 - Loop protection: a port with a loop behind it is switched off, UniFi warns, and its button "Re-enable" brings it back
+- Aggregation with LACP: one group, of ports 1 to 4; port 5 can only stand by for them
 - Of a setting it cannot do for a port only that is left out, and its page says so. With impossible VLANs or addresses
   the whole config is refused
 - Traffic, errors, link state, and the devices at each port (up to 64, 16 of them at the uplink)

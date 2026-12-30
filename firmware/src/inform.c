@@ -6,6 +6,7 @@
 #include "discover.h"
 #include "dns.h"
 #include "inform.h"
+#include "lag.h"
 #include "loops.h"
 #include "neighbors.h"
 #include "net.h"
@@ -93,6 +94,26 @@ static void ip_field(const char *name, const __xdata uint8_t *ip)
     out_char('"');
 }
 
+// The lowest member speaks for all of them
+static void lag_out(uint8_t p) __reentrant
+{
+    static __xdata link_t link;
+    uint8_t i;
+    out_text(",\"lag_idx\":1");
+    if (lag_members & ((1 << p) - 1)) return;
+    out_text(",\"lacp_state\":[");
+    for (i = p; i < LAG_PORTS; i++) {
+        if (!(lag_members >> i & 1)) continue;
+        port_link(i, &link);
+        out_text(i == p ? "{\"member_port\":" : ",{\"member_port\":");
+        out_number(i + 1);
+        flag("active", lag_active >> i & 1);
+        number("speed", link.speed);
+        out_char('}');
+    }
+    out_char(']');
+}
+
 static void port_row(uint8_t p)
 {
     static __xdata link_t link;
@@ -102,7 +123,8 @@ static void port_row(uint8_t p)
     out_text(p ? ",{\"port_idx\":" : "{\"port_idx\":");
     out_number(p + 1);
     out_text(",\"media\":\"GE\",\"speed_caps\":1048623,\"port_poe\":false,\"poe_caps\":0,\"jumbo\":false");
-    text("op_mode", settings.network.mirror_to == p + 1 ? "mirror" : "switch");
+    text("op_mode", settings.network.mirror_to == p + 1 ? "mirror" : lag_members >> p & 1 ? "aggregate" : "switch");
+    if (lag_members >> p & 1) lag_out(p);
     flag("autoneg", !(settings.network.port[p].link & LINK));
     flag("flowctrl_rx", link.pause_in);
     flag("flowctrl_tx", link.pause_out);
@@ -176,7 +198,9 @@ static void say(void)
              "\"total_max_power\":0,\"hw_caps\":0,\"fw_caps\":2,\"fw2_caps\":0,\"lldp_table\":[");
     lldp_out();
     out_text("],\"ssh_session_table\":[],"
-             "\"switch_caps\":{\"feature_caps\":1048684,\"vlan_caps\":6,\"max_mirror_sessions\":1},\"sys_stats\":{\"mem_total\":49152,\"mem_used\":36000,"
+             "\"switch_caps\":{\"feature_caps\":");
+    out_text("1056876");
+    out_text(",\"vlan_caps\":6,\"max_mirror_sessions\":1,\"max_aggregate_sessions\":1,\"max_lag_ports\":4},\"sys_stats\":{\"mem_total\":49152,\"mem_used\":36000,"
              "\"mem_buffer\":0},\"system-stats\":{\"mem\":\"73.2\",\"uptime\":\"");
     out_number(uptime);
     out_text("\"},\"if_table\":[{\"name\":\"eth0\",\"up\":true,\"full_duplex\":true,\"speed\":1000,\"num_port\":5");
